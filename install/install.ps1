@@ -90,7 +90,7 @@ $lnk.Description = "ptscry-gui - Guido Cauli <guido.cauli@gmail.com>"
 $lnk.Save()
 
 # "Apps and features" entry
-$ver = "0.7.8-gui"
+$ver = "0.9.3-gui"
 try { $v = (Get-Item (Join-Path $target "ptscry-gui.exe")).VersionInfo.ProductVersion; if ($v) { $ver = $v } } catch {}
 New-Item -Force $reg | Out-Null
 $uninst = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$target\install.ps1`" -Uninstall" + $(if ($System) { " -System" } else { "" })
