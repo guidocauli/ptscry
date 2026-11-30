@@ -8,7 +8,7 @@ import "fmt"
 
 const (
 	progName    = "ptscry"
-	progVersion = "0.7.4"
+	progVersion = "0.7.5"
 	progCredits = "Guido Cauli <guido.cauli@gmail.com>"
 	progTagline = "persistent audited PTY sessions"
 )
