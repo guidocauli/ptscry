@@ -5,28 +5,31 @@
 #   ./install.sh --uninstall [opts]   remove what a previous install put there
 #
 #   --user       for the current user only: no root needed (the default when not root)
-#                  Linux: ~/.local/lib/ptscry-gui, launcher in ~/.local/bin,
-#                         menu entry and icons in ~/.local/share
+#                  Linux: ptscry-gui, ptscry and ptscry-tui in ~/.local/bin,
+#                         menu entry and icons in ~/.local/share; nothing
+#                         outside your home (the "senza server" sessions use
+#                         that ptscry, run by you)
 #                  macOS: ~/Applications/ptscry-gui.app
 #   --system     for every user of the computer (the default when root; or use sudo)
 #                  Linux: /usr/local/lib/ptscry-gui, launcher in /usr/local/bin,
 #                         menu entry and icons in /usr/local/share
 #                  macOS: /Applications/ptscry-gui.app
 #   --prefix D   Linux: install under D instead of /usr/local or ~/.local
-#   --server     Linux: also install or update the ptscry server of this computer
-#                (as root; from --user it asks sudo). Without it the installer
-#                updates a server that is already there, asking first.
+#   --server     Linux, --system: also install the ptscry server of this computer
+#                where there is none. Without it a --system install updates a
+#                server that is already there, asking first.
 #   --no-server  leave the server of this computer alone
 #   --server-only  only the server part (as root)
-#   --uninstall  remove (the settings in ~/.config/ptscry are never touched;
-#                the server is not removed)
+#   --uninstall  remove: --user removes every ptscry program from ~/.local/bin;
+#                --system leaves the server (the settings in ~/.config/ptscry
+#                are never touched)
 #   -h           this help
 #
-# "ptscry" (the command used by the "senza server" profile) is put next to
-# ptscry-gui, in the private directory. The server of this computer (the root
-# monitor) is a separate program: the installer replaces it with this version
-# (same path; keeping the sessions with "ptscry admin reexec"), so that the
-# GUI, the client and the server stay the same version.
+# "ptscry" (the command used by the "senza server" profile) goes next to
+# ptscry-gui. The server of this computer (the root monitor) is touched only by
+# a --system install: it replaces it with this version (same path, keeping the
+# sessions with "ptscry admin reexec"), so that the GUI, the client and the
+# server stay the same version. A --user install never goes outside the home.
 
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -89,6 +92,11 @@ linux_dirs() {
   fi
   LIB=$BASE/lib/ptscry-gui
   BIN=$BASE/bin
+  OLDLIB=""
+  if [ "$MODE" = user ]; then
+    OLDLIB=$LIB # where versions up to 0.7.5-test put them
+    LIB=$BIN    # the programs themselves in ~/.local/bin
+  fi
   if [ "$MODE" = user ] && [ -z "$PREFIX" ]; then
     SHARE=${XDG_DATA_HOME:-$HOME/.local/share}
   else
@@ -108,14 +116,22 @@ linux_install() {
   cli=$(find_file ptscry) || fail "ptscry not found next to this script"
   say "installing ($MODE) in $LIB"
   mkdir -p "$LIB" "$BIN" "$SHARE/applications" "$SHARE/icons/hicolor/scalable/apps"
+  # a link left by an earlier install would make "install" write through it
+  local x
+  for x in ptscry-gui ptscry ptscry-tui; do [ -L "$LIB/$x" ] && rm -f "$LIB/$x"; done
   install -m 0755 "$gui" "$LIB/ptscry-gui"
   install -m 0755 "$cli" "$LIB/ptscry"
-  ln -sf "$LIB/ptscry-gui" "$BIN/ptscry-gui"
   local tui=""
-  if tui=$(find_file ptscry-tui); then
-    install -m 0755 "$tui" "$LIB/ptscry-tui"
+  if tui=$(find_file ptscry-tui); then install -m 0755 "$tui" "$LIB/ptscry-tui"; fi
+  if [ "$LIB" != "$BIN" ]; then
+    ln -sf "$LIB/ptscry-gui" "$BIN/ptscry-gui"
     # not over the ptscry-tui of the server package
-    if [ ! -e "$BIN/ptscry-tui" ] || [ -L "$BIN/ptscry-tui" ]; then ln -sf "$LIB/ptscry-tui" "$BIN/ptscry-tui"; fi
+    if [ -n "$tui" ] && { [ ! -e "$BIN/ptscry-tui" ] || [ -L "$BIN/ptscry-tui" ]; }; then ln -sf "$LIB/ptscry-tui" "$BIN/ptscry-tui"; fi
+  fi
+  # the private directory of the earlier versions: no longer used
+  if [ -n "$OLDLIB" ] && [ -d "$OLDLIB" ]; then
+    rm -f "$OLDLIB/ptscry-gui" "$OLDLIB/ptscry" "$OLDLIB/ptscry-tui"
+    rmdir "$OLDLIB" 2>/dev/null || true
   fi
   local s f
   for s in 16 24 32 48 64 128 256 512; do
@@ -177,12 +193,6 @@ Keywords=terminal;terminale;tmux;panes;pannelli;session;sessione;multiplexer;
 DESK
     chmod 0644 "$SHARE/applications/ptscry-tui.desktop"
   fi
-  # an old copy of ptscry next to the launcher (an earlier install, or by hand)
-  # would come first in the PATH with its old version: make it this one
-  if [ -f "$BIN/ptscry" ] && [ ! -L "$BIN/ptscry" ] && [ "$(version_of "$BIN/ptscry")" != "$(version_of "$LIB/ptscry")" ]; then
-    say "replacing the old $BIN/ptscry ($(version_of "$BIN/ptscry")) with a link to this version"
-    ln -sf "$LIB/ptscry" "$BIN/ptscry"
-  fi
   refresh_caches
   say "done: run ptscry-gui, or find it in the applications menu"
   case ":$PATH:" in *":$BIN:"*) ;; *) say "note: $BIN is not in your PATH (the menu entry works anyway)" ;; esac
@@ -191,16 +201,25 @@ DESK
 linux_uninstall() {
   linux_dirs
   say "removing ($MODE) from $BASE"
-  if [ -L "$BIN/ptscry" ] && [ "$(readlink "$BIN/ptscry")" = "$LIB/ptscry" ]; then rm -f "$BIN/ptscry"; fi
-  rm -f "$BIN/ptscry-gui" "$SHARE/applications/ptscry-gui.desktop" "$SHARE/applications/ptscry-tui.desktop"
-  [ -L "$BIN/ptscry-tui" ] && rm -f "$BIN/ptscry-tui" "$SHARE/icons/hicolor/scalable/apps/ptscry-gui.svg"
+  local x
+  if [ "$MODE" = user ]; then
+    # every ptscry program in ~/.local/bin, files or links, and the old directory
+    for x in ptscry-gui ptscry ptscry-tui; do rm -f "$BIN/$x" "$OLDLIB/$x"; done
+    rmdir "$OLDLIB" 2>/dev/null || true
+  else
+    rm -f "$BIN/ptscry-gui"
+    [ -L "$BIN/ptscry-tui" ] && rm -f "$BIN/ptscry-tui"
+  fi
+  rm -f "$SHARE/applications/ptscry-gui.desktop" "$SHARE/applications/ptscry-tui.desktop" "$SHARE/icons/hicolor/scalable/apps/ptscry-gui.svg"
   local s
   for s in 16 24 32 48 64 128 256 512; do rm -f "$SHARE/icons/hicolor/${s}x${s}/apps/ptscry-gui.png"; done
   rm -f "$SHARE/man/man1/ptscry-gui.1" "$SHARE/man/man1/ptscry-tui.1" "$SHARE/doc/ptscry-gui/GUIDA-GUI.md" "$SHARE/doc/ptscry-gui/GUI.md" \
     "$SHARE/doc/ptscry-gui/LICENSE" "$SHARE/doc/ptscry-gui/NOTICE.md"
   rmdir "$SHARE/doc/ptscry-gui" 2>/dev/null || true
-  rm -f "$LIB/ptscry-gui" "$LIB/ptscry" "$LIB/ptscry-tui"
-  rmdir "$LIB" 2>/dev/null || true
+  if [ "$LIB" != "$BIN" ]; then
+    rm -f "$LIB/ptscry-gui" "$LIB/ptscry" "$LIB/ptscry-tui"
+    rmdir "$LIB" 2>/dev/null || true
+  fi
   refresh_caches
   say "done (the settings in ~/.config/ptscry were left alone)"
 }
@@ -288,6 +307,32 @@ server_install() {
   fi
 }
 
+# user_server_note (--user): nothing outside the home is changed. It says
+# whether the "senza server" host still runs the old program, and whether the
+# root server of the computer is of another version (to update it: sudo).
+user_server_note() {
+  local cli new p e path old
+  cli=$(find_file ptscry) || return 0
+  new=$(version_of "$cli")
+  [ "$SERVER" = yes ] && say "note: --server is for --system installs (the server of the computer needs root); in your home \"ptscry\" is already $BIN/ptscry"
+  for p in /proc/[0-9]*; do
+    [ "$(stat -c %u "$p" 2>/dev/null)" = "$(id -u)" ] || continue
+    case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in *"ptscry host"*) ;; *) continue ;; esac
+    e=$(readlink "$p/exe" 2>/dev/null || true)
+    case "$e" in *" (deleted)"|"$OLDLIB"/*)
+      say "note: your ptscry host (sessions without server, pid ${p#/proc/}) still runs the old program: it switches when it ends; \"ptscry stop\" ends it now, with its sessions"
+      break ;;
+    esac
+  done
+  path=$(server_path || true)
+  if [ -n "$path" ] && [ -e "$path" ] && [ "$(stat -c %u "$path" 2>/dev/null)" = 0 ]; then
+    old=$(version_of "$path")
+    if [ "$old" != "$new" ]; then
+      say "note: the ptscry server of this computer ($path) is ${old:-of an unknown version}: to update it to $new, as root: sudo ./install.sh --server-only"
+    fi
+  fi
+}
+
 # path_note: the ptscry found first in the PATH, if it is not this version.
 path_note() {
   local p v cli
@@ -304,6 +349,10 @@ path_note() {
 server_step() {
   [ "$OS" = Linux ] || return 0
   [ "$SERVER" = no ] && return 0
+  if [ "$MODE" = user ]; then
+    user_server_note
+    return 0
+  fi
   local path cli old new
   cli=$(find_file ptscry) || return 0
   new=$(version_of "$cli")

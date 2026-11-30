@@ -74,14 +74,17 @@ Ogni pacchetto contiene l'installatore e le icone (l'icona e' anche dentro `ptsc
 
 | Sistema | Per l'utente (senza privilegi) | Per tutti gli utenti |
 |---|---|---|
-| Linux | `./install.sh` (in `~/.local`: programma in `lib/ptscry-gui`, comando in `bin`, voce di menu e icone in `share`) | `sudo ./install.sh --system` (in `/usr/local`) |
+| Linux | `./install.sh` (in `~/.local`: `ptscry-gui`, `ptscry` e `ptscry-tui` in `bin`, voce di menu e icone in `share`; niente fuori dalla home) | `sudo ./install.sh --system` (in `/usr/local`) |
 | macOS | `./install.sh` (crea `~/Applications/ptscry-gui.app`) | `sudo ./install.sh --system` (`/Applications`) |
 | Windows | doppio clic su `install.bat` (in `%LOCALAPPDATA%\Programs\ptscry-gui`, menu Start dell'utente) | `install.bat -System` (chiede i privilegi di amministratore; `Program Files`, menu Start di tutti) |
 
-Su Linux `install.sh` pensa anche al **server ptscry** di questo computer: se ce n'e' uno di versione diversa chiede se
-aggiornarlo (con sudo, se serve), lo sostituisce nello stesso percorso e passa il monitor alla nuova versione senza chiudere
-le sessioni (`ptscry admin reexec`); `--server` lo installa o aggiorna senza chiedere, `--no-server` lo lascia stare.
-Cosi' GUI, client e server restano della stessa versione.
+L'installazione per l'utente non esce dalla home: il `ptscry` delle sessioni senza server e' quello in `~/.local/bin`; se
+l'host di quelle sessioni gira ancora con il programma vecchio lo dice (passa al nuovo quando finisce, o con `ptscry stop`).
+Se il **server ptscry** del computer (il monitor di root) e' di un'altra versione, lo segnala e basta: si aggiorna con
+`sudo ./install.sh --server-only`. L'installazione `--system` (da root) invece lo aggiorna nello stesso percorso, chiedendo
+prima, e passa il monitor alla nuova versione senza chiudere le sessioni (`ptscry admin reexec`); `--server` lo installa
+anche dove non c'e', `--no-server` lo lascia stare. `--uninstall` per l'utente toglie tutti i programmi ptscry da
+`~/.local/bin`.
 
 Disinstallare: `./install.sh --uninstall [--user|--system]`, `install.bat -Uninstall [-System]`, oppure da "App e funzionalita'" di Windows.
 Le impostazioni dell'utente non vengono mai toccate. Su Linux `--prefix DIR` sceglie un'altra destinazione; su Windows

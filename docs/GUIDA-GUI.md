@@ -38,8 +38,9 @@ In alternativa, senza privilegi, dagli archivi `.tar.gz` / `.zip`:
 | Linux | `./install.sh` | `sudo ./install.sh --system` |
 | macOS | `./install.sh` (crea ptscry-gui.app) | `sudo ./install.sh --system` |
 
-Su Linux, se sul computer c'e' gia' il server ptscry di un'altra versione, `install.sh` chiede se aggiornarlo (serve la
-password di sudo) e lo fa senza chiudere le sessioni aperte; `./install.sh --server` lo installa anche dove non c'e'.
+Su Linux `./install.sh` mette `ptscry-gui`, `ptscry` e `ptscry-tui` in `~/.local/bin` e non tocca nient'altro. Se il
+server ptscry del computer e' di un'altra versione te lo dice: si aggiorna con `sudo ./install.sh --server-only` (senza
+chiudere le sessioni aperte).
 | Windows | doppio clic su `install.bat` | `install.bat -System` |
 
 Per togliere tutto: stesso comando con `--uninstall` (Windows: `-Uninstall`). Le impostazioni in `~/.config/ptscry` non si toccano mai.
