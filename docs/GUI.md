@@ -10,6 +10,10 @@ nativa Wayland e X11 (anche su window manager a tasselli come Niri, Hyprland e S
 E' un programma a parte (`gui/`, modulo `ptscry/gui`) che condivide con il client a riga di comando il codice di
 connessione (`internal/rclient`). Il server non cambia, salvo un campo in piu' (`cwd`) nell'elenco delle sessioni.
 
+**Server e uso personale.** ptscry-gui e' un client: si collega al **server ptscry** di sistema (di questo computer, il
+"Server locale", o remoto), che solo root installa e amministra; senza server offre le **Sessioni personali** (persistenti,
+solo per te, senza audit a prova di manomissione). Installata per l'utente non tocca il server (MANUALE.md 1.1).
+
 ## 1. Installazione
 
 Compilazione (serve Go; la prima volta scarica i moduli, quindi la rete):
@@ -45,7 +49,7 @@ Ogni tab appartiene a un **profilo**. Ce ne sono tre tipi:
 
 | Profilo | Cosa fa | Serve |
 |---|---|---|
-| **senza server** (predefinito su Linux/macOS) | esegue `ptscry` in modo standalone su questo computer | solo il comando `ptscry` accanto a `ptscry-gui` o nel PATH |
+| **Sessioni personali** (profilo "senza server", predefinito su Linux/macOS) | esegue `ptscry` in modo standalone su questo computer, come te | solo il comando `ptscry` accanto a `ptscry-gui` o nel PATH |
 | **terminale locale** (predefinito su Windows) | apre una shell di questo computer su una pseudoconsole: PowerShell 7 (`pwsh`), Windows PowerShell o `cmd` su Windows (serve Windows 10 1809 o successivo), la shell di login su Linux/macOS. La shell si sceglie in Impostazioni (predefinita) e per ogni tab nel dialogo del "+": l'elenco mostra quelle installate (Linux/macOS: `/etc/shells`, cioe' bash, zsh, fish...; Windows: PowerShell 7, Windows PowerShell, cmd, Git Bash, MSYS2, Cygwin, WSL) piu' "Un altro comando" (es. `/usr/bin/fish -l`) | niente. **Non e' persistente**: chiudere il tab termina la shell (niente distacco ne' congelamento) |
 | **locale** | si collega al front-end SSH di questo computer, `127.0.0.1:2222` | server ptscry con `frontend = yes` (manuale 3.5) |
 | **remoto** | si collega a `[utente@]host[:porta]` | un server ptscry raggiungibile |
@@ -112,7 +116,7 @@ aggiungi server, nuovo gruppo, modifica, elimina, importa, aggiorna le sessioni,
 mouse); sotto, il filtro (`Ctrl+F`; cerca in nomi, indirizzi, descrizioni e gruppi: un gruppo trovato mostra tutto il suo
 contenuto; la **×** lo svuota). L'albero contiene:
 
-- **Questo computer**: il terminale locale, le sessioni senza server e il server locale;
+- **Questo computer**: il terminale locale, le Sessioni personali (senza server) e il Server locale (il server di sistema);
 - **Preferiti**: i server segnati come preferiti (restano anche nei loro gruppi);
 - i **gruppi**, anche uno dentro l'altro, con i loro server; poi i server senza gruppo.
 

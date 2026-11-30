@@ -31,8 +31,10 @@ Analisi red team (attacchi eseguiti, problemi corretti, rischi residui): [docs/R
 Multiplexer grafico di sessioni con tab: terminale accelerato, Wayland nativo e X11 (anche su Niri, Hyprland e Sway), Windows e
 macOS; finestra come quella di RexDesk (barra dei server con gruppi, Preferiti, colori e sessioni di ogni server, import da
 RexDesk e da `~/.ssh/config`, pagina di benvenuto, pannello Attività, impostazioni a schede); scrollback regolabile o illimitato, workspace con nome, gestore delle sessioni (elenco, sola lettura, termina), directory e
-variabili d'ambiente per sessione, menu contestuale e clipboard di sistema. Si usa su questo computer **senza server** (nessun
-root), sul front-end locale `127.0.0.1:2222` o su un server remoto. Moduli e sorgenti in `gui/`, manuale in
+variabili d'ambiente per sessione, menu contestuale e clipboard di sistema. Si usa con le **sessioni personali** di questo computer
+(senza server, nessun root), sul server di questo computer (front-end `127.0.0.1:2222`) o su un server remoto.
+Il **server ptscry e' solo di sistema** (lo installa e lo amministra root); un utente installa client e sessioni personali
+in `~/.local/bin` senza toccarlo (MANUALE.md 1.1). Moduli e sorgenti in `gui/`, manuale in
 [docs/GUIDA-GUI.md](docs/GUIDA-GUI.md) (guida all'uso), [docs/GUI.md](docs/GUI.md) (riferimento), `man ptscry-gui`, compilazione con `./build-gui.sh` (o `make gui`, `make gui-dist`, `make gui-test`).
 Dipendenze di compilazione su Linux (Debian/Ubuntu, RedHat, Arch) nel capitolo 1 del manuale e nell'intestazione dello script.
 Dalla 0.8.0 ogni tab si divide in **pannelli** (anche su server diversi), con input sincronizzato, zoom, disposizioni pronte e

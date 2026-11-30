@@ -49,7 +49,7 @@ Per togliere tutto: stesso comando con `--uninstall` (Windows: `-Uninstall`). Le
 
 1. Lancia **ptscry-gui** dal menu delle applicazioni (o da terminale).
 2. La finestra e' come quella di RexDesk: a sinistra la **barra dei server**, al centro la pagina **Benvenuto**, in basso il
-   pannello **Attività**. Doppio clic su **Questo computer → Sessioni senza server** (Linux/macOS: una sessione locale
+   pannello **Attività**. Doppio clic su **Questo computer → Sessioni personali** (Linux/macOS: una sessione locale
    persistente, senza root ne' SSH) o su **Terminale locale** (una shell che non sopravvive alla chiusura del tab; su Windows
    e' l'unica senza server). In Impostazioni → Generale si puo' aprire subito la connessione predefinita, come prima.
 3. Scrivi come in un terminale qualunque. Il pulsante **+** (o `Ctrl+Maiusc+T`) apre un altro tab.

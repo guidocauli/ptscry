@@ -592,7 +592,7 @@ func (d *newSessionDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions 
 	switch d.kind {
 	case kindShell:
 		if runtime.GOOS != "windows" {
-			kids = append(kids, g.row(gtx, material.CheckBox(g.th, &d.persistent, "Sessione persistente (ptscry senza server: sopravvive alla chiusura della finestra)").Layout))
+			kids = append(kids, g.row(gtx, material.CheckBox(g.th, &d.persistent, "Sessione persistente (sessione personale, senza server: sopravvive alla chiusura della finestra)").Layout))
 		}
 		if !d.persistent.Value || runtime.GOOS == "windows" {
 			kids = append(kids, head("Shell"),

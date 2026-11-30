@@ -1404,7 +1404,7 @@ func profileDesc(p profile) string {
 	case "local":
 		return "server ptscry di questo computer (" + localTarget(p) + ")"
 	case "standalone":
-		return "questo computer, sessioni persistenti senza server"
+		return "questo computer, sessioni personali (senza server)"
 	case "shell":
 		return "una shell di questo computer (non persistente)"
 	case "ssh":

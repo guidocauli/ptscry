@@ -289,7 +289,7 @@ func builtinLabel(p profile) (string, string) {
 	case "shell":
 		return "Terminale locale", "una shell di questo computer"
 	case "standalone":
-		return "Sessioni senza server", "persistenti, su questo computer"
+		return "Sessioni personali", "senza server: persistenti, solo per te"
 	case "local":
 		return "Server locale", localTarget(p)
 	}

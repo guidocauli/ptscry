@@ -1,6 +1,6 @@
 # ptscry - Guido Cauli <guido.cauli@gmail.com>
 
-# Manuale di amministrazione (versione 0.7.4)
+# Manuale di amministrazione (versione 0.7.5)
 
 Questo manuale e' per chi installa e gestisce ptscry. Per i comandi vedi `man ptscry`, per
 le chiavi di configurazione `man ptscry.conf`, per il modello di sicurezza e la mappatura
@@ -79,6 +79,23 @@ front-end, per i limiti e l'audit.
   `ptscry attach` riattacca; al ritorno si rivede l'output recente.
 - **Il monitor** e' l'unico a scrivere audit e registrazioni; gli utenti non possono toccarli.
 - **L'autenticazione** non e' di ptscry: e' di sshd (certificati, FIDO2, TOTP, HBAC).
+
+### 1.1 Server di sistema e uso personale
+
+ptscry si usa in due modi, e **solo il primo e' un server**:
+
+| | **Server ptscry** (di sistema) | **ptscry per l'utente** (client e sessioni personali) |
+|---|---|---|
+| Chi lo installa | solo root: pacchetto deb/rpm, `make install`, `sudo ./install.sh --system` o `--server-only` | l'utente, senza root: `./install.sh` (tutto in `~/.local/bin`) |
+| Cosa gira | il monitor di root (servizio `ptscry-monitor`), un host per utente, front-end SSH facoltativo | nessun monitor: l'host delle **sessioni personali** gira come l'utente (`PTSCRY_STANDALONE=1`) |
+| Audit e registrazioni | del monitor, a prova di manomissione (catena di hash, gruppo dei revisori) | dell'utente, che puo' modificarli: non sono evidenze |
+| Accesso | per tutti gli utenti di `access_group`, da locale o via SSH/front-end | solo l'utente stesso, solo su quel computer |
+| Amministrazione | `ptscry admin`, `admin setup`, `check` completo con sudo | nessuna |
+
+Un'installazione per l'utente **non tocca mai** il server di sistema: se ne trova uno di versione diversa lo dice
+(`sudo ./install.sh --server-only` lo aggiorna). Sullo stesso computer ci possono essere tutti e due: il `ptscry`
+dell'utente fa da client anche verso il server di sistema (e verso quelli remoti). Client e server possono essere di
+versioni diverse; il client avvisa quando il server e' piu' vecchio. Il monitor rifiuta di partire se non e' root.
 
 ## 2. Installazione
 
@@ -318,9 +335,10 @@ e' in `contrib/client.conf` (dove sta il file: cap. 4.1).
   niente `admin` e `check` da remoto. Windows 10 1809 o successivo (sequenze VT della console). Non provato su Mac e
   Windows reali: il codice specifico delle due piattaforme e' compilato in cross-compilazione ma non eseguito.
 
-### 3.4 Solo per prove (standalone)
-`PTSCRY_STANDALONE=1 ptscry new`: nessun monitor, nessun privilegio. **Non** e' a prova di manomissione
-(l'utente scrive il proprio audit): usalo solo per sviluppo. E' anche la modalita' "senza server" di ptscry-gui.
+### 3.4 Sessioni personali (senza server)
+`PTSCRY_STANDALONE=1 ptscry new`: nessun monitor, nessun privilegio; l'host gira come l'utente (cap. 1.1). Sessioni
+persistenti per se', come tmux, **non** a prova di manomissione (l'utente scrive il proprio audit): non sostituiscono il
+server dove servono controllo ed evidenze. E' la modalita' "Sessioni personali" di ptscry-gui e di ptscry-tui.
 In questa modalita' `ptscry check` controlla un'installazione per un solo utente: binario e configurazione possono essere
 dell'utente (per esempio in `~/.local`), purche' non siano modificabili da altri; poi la cartella delle sessioni (0700),
 l'host e il registro di audit (senza catena di hash).
