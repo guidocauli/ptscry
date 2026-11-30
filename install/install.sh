@@ -309,6 +309,28 @@ server_install() {
     install -m 0644 "$f" /etc/tmpfiles.d/ptscry.conf
     command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create /etc/tmpfiles.d/ptscry.conf >/dev/null 2>&1 || true
   fi
+  # PAM (pam_service = ptscry: without it the monitor refuses to start), as the
+  # packages and "make install" do; logrotate; ptrace_scope >= 1 (never lowered)
+  if [ ! -e /etc/pam.d/ptscry ]; then
+    local pv=rhel
+    [ -e /etc/debian_version ] && pv=debian
+    if f=$(find_file "ptscry.pam.$pv"); then
+      install -o root -g root -m 0644 "$f" /etc/pam.d/ptscry
+      say "server: /etc/pam.d/ptscry installed ($pv)"
+    else
+      say "server: WARNING: /etc/pam.d/ptscry is missing and this package has no copy: the monitor will not start (contrib/pam.d)"
+    fi
+  fi
+  if [ ! -e /etc/logrotate.d/ptscry ] && [ -d /etc/logrotate.d ] && f=$(find_file ptscry.logrotate); then
+    install -o root -g root -m 0644 "$f" /etc/logrotate.d/ptscry
+  fi
+  local cur
+  cur=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || true)
+  if [ -n "$cur" ] && [ "$cur" -lt 1 ] && [ ! -e /etc/sysctl.d/60-ptscry.conf ]; then
+    printf '# ptscry - Guido Cauli <guido.cauli@gmail.com>\nkernel.yama.ptrace_scope = 1\n' > /etc/sysctl.d/60-ptscry.conf
+    sysctl -q -p /etc/sysctl.d/60-ptscry.conf >/dev/null 2>&1 || true
+    say "server: kernel.yama.ptrace_scope = 1 (/etc/sysctl.d/60-ptscry.conf)"
+  fi
   local g
   for g in ptscry ptscry-admins; do getent group "$g" >/dev/null 2>&1 || groupadd -r "$g" || true; done
   for f in ptscry.1 ptscry-tui.1; do

@@ -117,7 +117,10 @@ pack() { # pack <dir-with-binaries> <archive-name-without-extension> <tar|zip>
                  *linux*) # the server of the computer, for "install.sh --server"
                           cp man/ptscry.1 man/ptscry.conf.5 contrib/systemd/ptscry-monitor.service "$dir/"
                           cp contrib/ptscry.conf "$dir/ptscry.conf.example"
-                          cp contrib/tmpfiles.d/ptscry.conf "$dir/ptscry.tmpfiles" ;;
+                          cp contrib/tmpfiles.d/ptscry.conf "$dir/ptscry.tmpfiles"
+                          cp contrib/pam.d/ptscry.debian "$dir/ptscry.pam.debian"
+                          cp contrib/pam.d/ptscry.rhel "$dir/ptscry.pam.rhel"
+                          cp contrib/logrotate.d/ptscry "$dir/ptscry.logrotate" ;;
                esac ;;
   esac
   if [ "$kind" = tar ]; then
