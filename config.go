@@ -49,16 +49,23 @@ type config struct {
 	RecordMaxBytes int64
 
 	// global only
-	SocketDir     string // standalone mode only
-	AuditLog      string // path, or "off"
-	AuditSyslog   bool
-	AuditGroup    string // group that may read the audit log (root:group 0640); empty = root only
-	RecordDir     string
-	MonitorSocket string
-	AccessGroup   string // members may use ptscry (empty = everybody)
-	AllowRoot     bool   // root may use ptscry locally without being in AccessGroup (allow_root, default yes)
-	AdminGroup    string // members may use "admin" operations (root always may)
-	AdminSetup    string // what admin_group may change through the monitor: "users keys" (default), "users", "keys", "no"
+	SocketDir   string // standalone mode only
+	AuditLog    string // path, or "off"
+	AuditSyslog bool
+	AuditGroup  string // group that may read the audit log (root:group 0640); empty = root only
+	// forward-secure sealing of the audit log (auditseal.go)
+	AuditSeal      string // auto (seal when the state exists) | yes (required) | no
+	AuditSealState string // path of the sealing state (current key, epoch)
+	// second copy of the audit log, in segments with their SHA-256 (auditbackup.go)
+	AuditBackupDir      string // "" = no copy; %h = host name
+	AuditBackupSegment  time.Duration
+	AuditBackupRequired bool // fail closed while the copy is failing
+	RecordDir           string
+	MonitorSocket       string
+	AccessGroup         string // members may use ptscry (empty = everybody)
+	AllowRoot           bool   // root may use ptscry locally without being in AccessGroup (allow_root, default yes)
+	AdminGroup          string // members may use "admin" operations (root always may)
+	AdminSetup          string // what admin_group may change through the monitor: "users keys" (default), "users", "keys", "no"
 	// AdminRootGroups: groups (local or from LDAP/FreeIPA) whose members are
 	// administrators of ptscry with root's authority: every admin operation,
 	// admin setup without limits, the membership of admin_group. Set by root
@@ -107,6 +114,10 @@ func defaultConfig() config {
 		MaxTotalSessions: 1024,
 		PAMService:       "ptscry",
 
+		AuditSeal:          "auto",
+		AuditSealState:     defaultSealState,
+		AuditBackupSegment: time.Hour,
+
 		FrontendListen:   ":2222",
 		FrontendUser:     "ptscry-fe",
 		FrontendHostKey:  "/etc/ptscry/ssh_host_ed25519_key",
@@ -128,6 +139,7 @@ const defaultMonitorSocket = "/run/ptscry/monitor.sock"
 
 var globalOnly = map[string]bool{
 	"socket_dir": true, "audit_log": true, "audit_syslog": true, "audit_group": true, "record_dir": true,
+	"audit_seal": true, "audit_seal_state": true, "audit_backup_dir": true, "audit_backup_segment": true, "audit_backup_required": true,
 	"monitor_socket": true, "access_group": true, "admin_group": true, "admin_setup": true, "admin_root_groups": true, "allow_root": true,
 	"max_total_sessions": true, "pam_service": true,
 	"frontend": true, "frontend_listen": true, "frontend_user": true, "frontend_host_key": true,
@@ -399,6 +411,38 @@ func (c *config) set(key, val string, scoped bool) error {
 			return fmt.Errorf("audit_group: not a valid group name")
 		}
 		c.AuditGroup = val
+	case "audit_seal":
+		switch val {
+		case "auto", "yes", "no":
+		default:
+			return fmt.Errorf("audit_seal wants auto, yes or no")
+		}
+		c.AuditSeal = val
+	case "audit_seal_state":
+		if !strings.HasPrefix(val, "/") {
+			return fmt.Errorf("audit_seal_state must be an absolute path")
+		}
+		c.AuditSealState = val
+	case "audit_backup_dir":
+		if val != "" && val != "off" && !strings.HasPrefix(val, "/") {
+			return fmt.Errorf("audit_backup_dir must be an absolute path (%%h = host name), or off")
+		}
+		if val == "off" {
+			val = ""
+		}
+		c.AuditBackupDir = val
+	case "audit_backup_segment":
+		d, err := parseDuration(val)
+		if err != nil || d < time.Second {
+			return fmt.Errorf("audit_backup_segment must be a duration of at least 1s (e.g. 1h)")
+		}
+		c.AuditBackupSegment = d
+	case "audit_backup_required":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		c.AuditBackupRequired = b
 	case "audit_syslog":
 		b, err := parseBool(val)
 		if err != nil {

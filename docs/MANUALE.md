@@ -640,6 +640,46 @@ file e ricalcolare tutti gli hash. La difesa e' la copia esterna: quella catena,
 Verifica periodica consigliata: ricostruisci il file dal collettore, esegui `audit-verify` e confronta con il locale
 (`cmp`): una differenza = il file locale e' stato toccato.
 
+#### Sigillo forward-secure (dalla 0.7.6)
+La catena da sola non ha segreti. Il **sigillo** aggiunge a ogni record l'epoca (`si`) e un HMAC-SHA256 (`mac`) calcolato
+con la chiave di quell'epoca; a ogni epoca (15 minuti) la chiave diventa la successiva con una funzione a senso unico e
+la precedente viene sovrascritta. Sul server c'e' solo la chiave corrente; la prima, la **chiave di verifica**, sta fuori.
+
+```
+sudo ptscry audit-seal-init -o /root/audit-verify.key    # stampa anche la chiave: copiala FUORI dal server
+sudo shred -u /root/audit-verify.key                      # dopo averla messa al sicuro (cassaforte delle password)
+sudo ptscry admin reexec                                  # il monitor sigilla da ora (o al prossimo avvio)
+ptscry audit-verify -k audit-verify.key /root/audit-a3 /var/log/ptscry/audit.log.1 /var/log/ptscry/audit.log
+```
+
+Cosa ottieni: chi diventa root all'epoca *e* trova solo la chiave di *e*; i record delle epoche precedenti non si possono
+piu' modificare, togliere dal mezzo, riordinare o **retrodatare** (un record scritto ora con un orario di ieri e' fuori
+dalla sua epoca) senza che `audit-verify -k` lo dica. Cosa non ottieni: chi e' root puo' sempre cancellare il file o la
+sua parte finale e scrivere record falsi *da ora in poi*; per questo restano la copia esterna e la seconda copia (sotto).
+La chiave di verifica permette anche di creare sigilli validi: va custodita come una password, non sul server.
+`audit_seal = yes` rende il sigillo obbligatorio (senza stato il monitor non parte); `ptscry check` dice se l'audit e'
+sigillato. Limite tecnico: la chiave sovrascritta su disco potrebbe restare leggibile con un'analisi forense del
+supporto (journaling, SSD); lo stato sta in `/var/lib/ptscry` (0700), non nella directory dell'audit.
+
+#### Seconda copia in un'altra posizione (dalla 0.7.6)
+`audit_backup_dir` scrive gli stessi record, byte per byte, in un'altra posizione (altro disco, NFS, una condivisione
+**WORM** come PowerScale SmartLock in modalita' compliance), a segmenti di `audit_backup_segment` (1 ora). Un segmento non
+viene mai riaperto: quando e' completo il monitor lo **rilegge dallo storage**, ne calcola lo SHA-256, lo scrive in
+`NOME.sha256` e nell'audit principale (`audit_backup_segment`, con primo e ultimo numero di sequenza) e rende i due file
+di sola lettura (0440: su SmartLock questo li consolida). Ogni copia garantisce cosi' l'altra.
+
+```
+audit_backup_dir = /mnt/audit-worm/ptscry/%h     # %h = nome dell'host; la directory sopra deve esistere sullo storage
+ptscry audit-verify -k audit-verify.key /mnt/audit-worm/ptscry/server1     # segmenti in ordine, .sha256 e sigilli
+```
+
+La copia non rallenta il monitor: se lo storage non risponde i record aspettano in memoria (fino a 200 000) e il monitor
+lo registra (`audit_backup_error`, poi `audit_backup_resumed`); dopo un riavvio riprende dall'ultimo record che ha,
+leggendo l'audit principale. Con `audit_backup_required = yes` invece, finche' la copia fallisce, il monitor rifiuta le
+nuove richieste (fail closed). Con NFS: `no_root_squash` (scrive root) o un'esportazione dedicata, e il mount prima del
+servizio (`RequiresMountsFor=` in un drop-in della unit); ptscry crea solo l'ultima directory, cosi' con lo storage non
+montato non scrive sul disco locale.
+
 ### 6.6 Analisi
 Ogni riga e' JSON: `jq` basta per le indagini; per l'analisi continua mandalo a un SIEM.
 

@@ -152,17 +152,68 @@ func cmdAdmin(args []string) error {
 	return tw.Flush()
 }
 
-// cmdAuditVerify checks the hash chain of one or more audit files (in order).
+// cmdAuditVerify checks the hash chain of one or more audit files (in order)
+// and, with -k, their seals. A directory stands for the segments of a backup
+// copy (audit_backup_dir), whose SHA-256 files are checked too.
 func cmdAuditVerify(args []string) error {
+	fs := flag.NewFlagSet("audit-verify", flag.ContinueOnError)
+	keyFile := fs.String("k", "", "verification key of the seals (from ptscry audit-seal-init)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	args = fs.Args()
 	if len(args) == 0 {
 		args = []string{defaultAuditLog}
 	}
-	n, err := verifyChain(args)
+	var vk *verifyKey
+	if *keyFile != "" {
+		var err error
+		if vk, err = loadVerifyKey(*keyFile); err != nil {
+			return err
+		}
+	}
+	var files []string
+	segs := 0
+	for _, a := range args {
+		if st, err := os.Stat(a); err == nil && st.IsDir() {
+			s, err := backupSegments(a)
+			if err != nil {
+				return err
+			}
+			if len(s) == 0 {
+				return fmt.Errorf("%s: no audit segments (audit-*.log)", a)
+			}
+			n, err := verifySegmentHashes(s)
+			if err != nil {
+				fmt.Printf("FAIL: %v\n", err)
+				return &exitStatus{1}
+			}
+			segs += n
+			files = append(files, s...)
+			continue
+		}
+		files = append(files, a)
+	}
+	res, err := verifyChain(files, vk)
 	if err != nil {
-		fmt.Printf("FAIL after %d valid records: %v\n", n, err)
+		fmt.Printf("FAIL after %d valid records: %v\n", res.records, err)
 		return &exitStatus{1}
 	}
-	fmt.Printf("OK: %d records, sequence and hash chain intact (%s)\n", n, strings.Join(args, ", "))
+	fmt.Printf("OK: %d records, sequence and hash chain intact (%d files)\n", res.records, len(files))
+	if segs > 0 {
+		fmt.Printf("OK: %d backup segments match their SHA-256\n", segs)
+	}
+	switch {
+	case res.sealed == 0:
+		fmt.Println("not sealed: the chain alone does not resist someone who becomes root here (ptscry audit-seal-init)")
+	case vk == nil:
+		fmt.Printf("sealed: %d records (epochs %d..%d), seals NOT checked: give the verification key with -k\n", res.sealed, res.epochs[0], res.epochs[1])
+	default:
+		fmt.Printf("OK: %d seals verified with the key (epochs %d..%d)\n", res.verified, res.epochs[0], res.epochs[1])
+	}
+	if res.before > 0 && res.sealed > 0 {
+		fmt.Printf("note: the first %d records predate the sealing (not sealed)\n", res.before)
+	}
 	return nil
 }
 

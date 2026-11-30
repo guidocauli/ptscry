@@ -318,12 +318,13 @@ func cmdCheck(args []string) error {
 		} else if os.Getuid() != 0 {
 			d.info("the audit log is not readable by you (normal: it holds every user's activity; root or the log forwarder reads it)")
 		}
-		if n, err := verifyChain([]string{ap}); err != nil {
+		if res, err := verifyChain([]string{ap}, nil); err != nil {
 			d.bad("A.8.15", fmt.Sprintf("audit chain: %v", err))
 		} else {
-			d.ok("A.8.15", fmt.Sprintf("audit hash chain intact (%d records)", n))
+			d.ok("A.8.15", fmt.Sprintf("audit hash chain intact (%d records)", res.records))
 		}
 	}
+	d.auditExtras(g)
 	if g.AuditSyslog {
 		d.ok("A.8.15", "audit also sent to syslog (forward it off-host for tamper resistance)")
 	} else {
@@ -689,4 +690,56 @@ func monitorProgram(sock string) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// auditExtras: forward-secure sealing and the second copy of the audit log.
+func (d *doctor) auditExtras(g config) {
+	switch _, err := os.Lstat(g.AuditSealState); {
+	case g.AuditSeal == "no":
+		d.warnf("A.8.15", "audit_seal = no: whoever becomes root here can rewrite the whole log undetected, unless an off-host copy exists")
+	case err == nil:
+		if cerr := checkSealFile(g.AuditSealState); cerr != nil {
+			d.bad("A.8.15", "audit seal: "+cerr.Error())
+		} else if s, lerr := loadSealer(g.AuditSealState); lerr != nil {
+			d.bad("A.8.15", "audit seal: "+lerr.Error())
+		} else {
+			d.ok("A.8.15", fmt.Sprintf("audit sealed (forward-secure, key changes every %s; state at epoch %d): verify with ptscry audit-verify -k KEY", s.interval, s.epoch))
+		}
+	case os.IsPermission(err):
+		d.info("the audit seal state is readable only by root: sudo ptscry check")
+	case g.AuditSeal == "yes":
+		d.bad("A.8.15", "audit_seal = yes but "+g.AuditSealState+" does not exist: the monitor will not start (ptscry audit-seal-init)")
+	default:
+		d.warnf("A.8.15", "audit not sealed: the hash chain alone does not resist someone who becomes root here (sudo ptscry audit-seal-init)")
+	}
+	if g.AuditBackupDir == "" {
+		d.warnf("A.5.33", "no second copy of the audit log (audit_backup_dir): only syslog, if forwarded")
+		return
+	}
+	dir := expandBackupDir(g.AuditBackupDir)
+	segs, err := backupSegments(dir)
+	switch {
+	case err != nil:
+		d.bad("A.5.33", "audit_backup_dir: "+err.Error())
+	case len(segs) == 0:
+		if _, serr := os.Stat(dir); serr != nil {
+			if os.IsPermission(serr) {
+				d.info("audit_backup_dir is readable only by root: sudo ptscry check")
+			} else {
+				d.bad("A.5.33", "audit_backup_dir: "+serr.Error())
+			}
+		} else {
+			d.warnf("A.5.33", "audit_backup_dir "+dir+" has no segments yet (monitor not restarted since it was set?)")
+		}
+	default:
+		last := segs[len(segs)-1]
+		st, _ := os.Stat(last)
+		if n, err := verifySegmentHashes(segs); err != nil {
+			d.bad("A.5.33", "audit backup: "+err.Error())
+		} else if st != nil {
+			age := time.Since(st.ModTime()).Round(time.Second)
+			msg := fmt.Sprintf("audit copied to %s: %d segments, %d with their SHA-256 verified; last written %s ago", dir, len(segs), n, age)
+			d.ok("A.5.33", msg+" (the monitor reports a failing copy in the audit: audit_backup_error)")
+		}
+	}
 }

@@ -49,7 +49,10 @@ ptscry \- Guido Cauli <guido.cauli@gmail.com> \- sessioni PTY persistenti e audi
 \fIutente\fR
 .br
 .B ptscry audit\-verify
-[\fIfile\fR...]
+[\-k \fIchiave\fR] [\fIfile\fR|\fIdirectory\fR...]
+.br
+.B ptscry audit\-seal\-init
+[\-interval \fIdurata\fR] [\-o \fIfile\fR]
 .br
 .B ptscry check
 [\fB\-c\fR \fIfile\fR] [\fB\-u\fR \fIutente\fR]
@@ -64,8 +67,8 @@ ptscry \- Guido Cauli <guido.cauli@gmail.com> \- sessioni PTY persistenti e audi
 mantiene sessioni di terminale (pseudoterminali) che sopravvivono alla
 disconnessione: ci si stacca (\fIdetach\fR), ci si ricollega (\fIattach\fR) anche da un
 altro computer e si ritrova la sessione, con il suo output recente (\fIreplay\fR).
-Ogni richiesta e ogni evento di sessione sono scritti in un audit a prova di
-manomissione; le sessioni possono essere registrate.
+Ogni richiesta e ogni evento di sessione sono scritti in un audit a catena di hash, con
+sigillo \fIforward-secure\fR facoltativo e seconda copia facoltativa; le sessioni possono essere registrate.
 .PP
 Un \fBmonitor\fR privilegiato (servizio systemd) autentica i client con le credenziali del
 kernel, applica la policy, scrive audit e registrazioni e avvia, per ogni utente, un
@@ -170,10 +173,18 @@ Come \fBsetup users\fR e \fBsetup keys\fR, senza sudo per i membri di admin_grou
 \fBadmin_setup\fR (ptscry.conf(5)): niente account di sistema ne' root, e la scelta degli amministratori resta a root e
 ad admin_root_groups (che non hanno limiti). Il file di una chiave lo legge il client. Ogni operazione e' nell'audit (\fBadmin_setup\fR).
 .TP
-.B audit\-verify [\fIfile\fR...]
+.B audit\-verify [\-k \fIchiave\fB] [\fIfile\fR|\fIdirectory\fR...]
 Verifica numero di sequenza e catena di hash dell'audit. Piu' file, nell'ordine
 cronologico, sono verificati come un'unica catena (rotazione). Senza argomenti verifica
-\fI/var/log/ptscry/audit.log\fR. Esce con 1 se la catena e' rotta.
+\fI/var/log/ptscry/audit.log\fR. Con \fB\-k\fR (la chiave di verifica di \fBaudit\-seal\-init\fR) verifica anche i
+sigilli: HMAC dell'epoca, epoche che non tornano indietro, orari dentro la loro epoca, nessun record senza sigillo
+dopo l'inizio. Una directory e' la copia di \fBaudit_backup_dir\fR: segmenti in ordine e i loro \fI.sha256\fR.
+Esce con 1 se qualcosa non torna.
+.TP
+.B audit\-seal\-init [\-interval \fIdurata\fB] [\-o \fIfile\fB] [\-state \fIfile\fB] [\-force]
+Solo root. Avvia il sigillo dell'audit: crea lo stato (\fBaudit_seal_state\fR) e stampa la \fBchiave di verifica\fR
+(con \fB\-o\fR anche in un file), che va conservata FUORI dal server: chi la possiede verifica l'audit e potrebbe anche
+falsificarlo. Epoche di 15 minuti (\fB\-interval\fR). Il monitor sigilla dal suo prossimo avvio o re-exec.
 .TP
 .B check [\-c \fIfile\fR] [\-u \fIutente\fR] [\-color=auto|always|never]
 (vecchio nome: \fBdoctor\fR) Controlla la distribuzione (build cgo, permessi, gruppi, ptrace_scope, monitor, audit,

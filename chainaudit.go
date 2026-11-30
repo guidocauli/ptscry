@@ -13,6 +13,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +44,8 @@ type chainAudit struct {
 	dropped  int          // records lost because the pending queue overflowed
 	grouped  bool         // the group was applied (so that withdrawing it can be undone)
 	group    string       // audit_group: may read the log (root:group 0640); "" = root only
+	seal     *sealer      // forward-secure sealing (nil = off)
+	bk       *auditBackup // second copy (nil = off)
 }
 
 // pendingRec is a record waiting to be written. Its sequence number and chain
@@ -231,12 +234,22 @@ func (a *chainAudit) writeOne(event string, f map[string]any, ts string) bool {
 		rec[k] = v
 	}
 	rec["seq"], rec["prev"], rec["ts"], rec["event"], rec["host"] = a.seq+1, a.prev, ts, event, a.hostname
+	var key [32]byte
+	if a.seal != nil {
+		t, _ := time.Parse(time.RFC3339Nano, ts)
+		var e uint64
+		e, key = a.seal.at(t)
+		rec["si"] = e
+	}
 	b, err := json.Marshal(rec)
 	if err == nil && len(b) > maxRecordBytes {
 		b, err = json.Marshal(shrinkRecord(rec))
 	}
 	if err != nil {
 		return fail("ENCODE", err)
+	}
+	if a.seal != nil {
+		b = sealLine(b, key)
 	}
 	var size int64 = -1
 	if st, err := a.f.Stat(); err == nil {
@@ -256,6 +269,9 @@ func (a *chainAudit) writeOne(event string, f map[string]any, ts string) bool {
 	}
 	sum := sha256.Sum256(b)
 	a.seq, a.prev = a.seq+1, hex.EncodeToString(sum[:])
+	if a.bk != nil {
+		a.bk.add(a.seq, b)
+	}
 	if a.sl != nil {
 		_ = a.sl.Info(string(b))
 	}
@@ -265,7 +281,7 @@ func (a *chainAudit) writeOne(event string, f map[string]any, ts string) bool {
 // shrinkRecord keeps a record under maxRecordBytes: long strings are cut, and
 // if that is not enough the non-core fields are dropped.
 func shrinkRecord(rec map[string]any) map[string]any {
-	core := map[string]bool{"seq": true, "prev": true, "ts": true, "event": true, "host": true}
+	core := map[string]bool{"seq": true, "prev": true, "ts": true, "event": true, "host": true, "si": true}
 	out := make(map[string]any, len(rec)+1)
 	for k, v := range rec {
 		if s, ok := v.(string); ok && len(s) > 256 && !core[k] {
@@ -287,7 +303,9 @@ func shrinkRecord(rec map[string]any) map[string]any {
 
 // healthy reports whether the last write succeeded. The monitor refuses new
 // activity while it is false (fail closed).
-func (a *chainAudit) healthy() bool { return !a.failed.Load() }
+func (a *chainAudit) healthy() bool {
+	return !a.failed.Load() && (a.bk == nil || !a.bk.required || a.bk.healthy())
+}
 
 // probe tries to leave the failed state (the disk may have been cleaned up)
 // and reports whether auditing works now. Without it a transient write error
@@ -318,13 +336,34 @@ func (a *chainAudit) reopen() error {
 	}
 	a.f = f
 	a.flushLocked() // anything queued while the old file was failing
+	if a.bk != nil {
+		a.bk.start() // after a failed re-exec it was stopped
+	}
 	return nil
+}
+
+// enableSeal and enableBackup are called once, before the first record.
+func (a *chainAudit) enableSeal(s *sealer) { a.seal = s }
+
+func (a *chainAudit) enableBackup(b *auditBackup) {
+	b.logf = a.log
+	a.mu.Lock()
+	seq := a.seq
+	a.mu.Unlock()
+	b.resume(a.path, seq)
+	a.mu.Lock()
+	a.bk = b
+	a.mu.Unlock()
+	b.start()
 }
 
 // suspend ends this process's use of the log without a closing record, for a
 // monitor re-exec: the new image reopens the file and continues the chain.
 // It refuses while records are waiting (the disk is failing).
 func (a *chainAudit) suspend() error {
+	if a.bk != nil {
+		a.bk.close() // its last records go to the main log: before taking the lock
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.pending) > 0 || a.failed.Load() {
@@ -344,6 +383,9 @@ func (a *chainAudit) suspend() error {
 }
 
 func (a *chainAudit) close() {
+	if a.bk != nil {
+		a.bk.close()
+	}
 	a.log("audit_close", nil)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -355,15 +397,26 @@ func (a *chainAudit) close() {
 	}
 }
 
-// verifyChain checks the given log files, in order, as one chain.
-func verifyChain(paths []string) (records int, err error) {
+// verifyResult tells what a verification found besides the chain.
+type verifyResult struct {
+	records  int
+	sealed   int // records carrying a seal
+	verified int // of those, checked with the verification key
+	before   int // records before the first sealed one (sealing started later)
+	epochs   [2]uint64
+}
+
+// verifyChain checks the given log files, in order, as one chain; with vk
+// also the seals (MAC with the key of their epoch, epochs that never go
+// back, times inside their epoch, no unsealed record once sealing began).
+func verifyChain(paths []string, vk *verifyKey) (res verifyResult, err error) {
 	var lastHash string
-	var lastSeq uint64
-	first := true
+	var lastSeq, lastSI uint64
+	first, sealing := true, false
 	for _, p := range paths {
 		f, err := os.Open(p)
 		if err != nil {
-			return records, err
+			return res, err
 		}
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -375,33 +428,76 @@ func verifyChain(paths []string) (records int, err error) {
 				continue
 			}
 			var r struct {
-				Seq  uint64 `json:"seq"`
-				Prev string `json:"prev"`
+				Seq  uint64  `json:"seq"`
+				Prev string  `json:"prev"`
+				TS   string  `json:"ts"`
+				SI   *uint64 `json:"si"`
+				MAC  string  `json:"mac"`
+			}
+			bad := func(format string, a ...any) error {
+				f.Close()
+				return fmt.Errorf("%s:%d: "+format, append([]any{p, ln}, a...)...)
 			}
 			if err := json.Unmarshal(line, &r); err != nil || r.Seq == 0 || len(r.Prev) != 64 {
-				f.Close()
-				return records, fmt.Errorf("%s:%d: not a valid audit record", p, ln)
+				return res, bad("not a valid audit record")
 			}
 			if !first {
 				if r.Seq != lastSeq+1 {
-					f.Close()
-					return records, fmt.Errorf("%s:%d: sequence gap (expected %d, found %d): records missing", p, ln, lastSeq+1, r.Seq)
+					return res, bad("sequence gap (expected %d, found %d): records missing", lastSeq+1, r.Seq)
 				}
 				if !strings.EqualFold(r.Prev, lastHash) {
-					f.Close()
-					return records, fmt.Errorf("%s:%d: hash chain broken: a previous record was altered or removed", p, ln)
+					return res, bad("hash chain broken: a previous record was altered or removed")
 				}
+			}
+			switch {
+			case r.MAC != "" || r.SI != nil:
+				if r.MAC == "" || r.SI == nil {
+					return res, bad("incomplete seal")
+				}
+				if sealing && *r.SI < lastSI {
+					return res, bad("seal epoch goes back (%d after %d): record inserted or reordered", *r.SI, lastSI)
+				}
+				if !sealing {
+					res.epochs[0] = *r.SI
+				}
+				sealing, lastSI = true, *r.SI
+				res.epochs[1] = *r.SI
+				res.sealed++
+				if vk != nil {
+					body, mac := unsealLine(line)
+					if body == nil || mac != r.MAC {
+						return res, bad("seal not in its place")
+					}
+					if !hmac.Equal([]byte(sealMAC(vk.keyAt(*r.SI), body)), []byte(strings.ToLower(mac))) {
+						return res, bad("seal does not match: the record was altered, or written with a later key (epoch %d)", *r.SI)
+					}
+					ts, terr := time.Parse(time.RFC3339Nano, r.TS)
+					start, end := vk.window(*r.SI)
+					slack := sealClockSlack
+					if slack > vk.interval/2 {
+						slack = vk.interval / 2
+					}
+					if terr != nil || ts.Before(start.Add(-slack)) || ts.After(end.Add(slack)) {
+						return res, bad("time %s is outside its seal epoch %d (%s .. %s): backdated record, or a clock/disk problem when it was written",
+							r.TS, *r.SI, start.UTC().Format(time.RFC3339), end.UTC().Format(time.RFC3339))
+					}
+					res.verified++
+				}
+			case sealing:
+				return res, bad("record without seal after sealing began: inserted or altered")
+			default:
+				res.before++
 			}
 			first = false
 			sum := sha256.Sum256(line)
 			lastHash, lastSeq = hex.EncodeToString(sum[:]), r.Seq
-			records++
+			res.records++
 		}
 		err = sc.Err()
 		f.Close()
 		if err != nil {
-			return records, err
+			return res, err
 		}
 	}
-	return records, nil
+	return res, nil
 }

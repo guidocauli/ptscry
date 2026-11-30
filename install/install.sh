@@ -27,7 +27,7 @@
 #   --uninstall-server  Linux, as root: stop the monitor (every session ends) and
 #                remove the server: its program, service, man pages; the
 #                configuration and the groups stay, unless --purge
-#   --purge      with --uninstall-server: also /etc/ptscry, the groups ptscry and
+#   --purge      with --uninstall-server: also /etc/ptscry, /var/lib/ptscry, the groups ptscry and
 #                ptscry-admins, the front-end account, the PAM, sysctl and
 #                logrotate files. The audit logs and recordings in /var/log/ptscry
 #                are never removed (they are evidence): the installer says how
@@ -434,6 +434,7 @@ server_uninstall() {
     fe=${fe:-ptscry-fe}
     if getent passwd "$fe" 2>/dev/null | grep -q "ptscry ssh front-end"; then userdel "$fe" 2>/dev/null && say "server: removed the front-end account $fe"; fi
     if [ -d /etc/ptscry ]; then rm -rf /etc/ptscry; say "server: removed /etc/ptscry (configuration, front-end keys, TOTP secrets)"; fi
+    if [ -d /var/lib/ptscry ]; then rm -rf /var/lib/ptscry; say "server: removed /var/lib/ptscry (audit seal state; the sealed log stays verifiable with its verification key)"; fi
     for g in ptscry-admins ptscry; do
       if getent group "$g" >/dev/null 2>&1 && groupdel "$g" 2>/dev/null; then say "server: removed the group $g"; fi
     done

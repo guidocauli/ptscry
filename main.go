@@ -67,7 +67,9 @@ Administration (root, or members of admin_group):
   ptscry monitor [-c file]     run the privileged monitor (systemd service)
   ptscry admin list | kill <user> <session> | stop <user>
   ptscry admin reexec          (root) replace the monitor program in place, sessions stay up
-  ptscry audit-verify [file...]   verify the audit hash chain
+  ptscry audit-verify [-k key] [file|dir...]   verify the audit hash chain (and seals with -k;
+                               a dir = the segments of audit_backup_dir with their SHA-256)
+  ptscry audit-seal-init [-interval 15m] [-o file]   start forward-secure sealing of the audit (root)
   ptscry check [-u user]       check the deployment and a user (default: you; "doctor" also works)
   ptscry login [-n name]       sshd ForceCommand: confine a login to ptscry
   ptscry totp-init [-f] USER   enrol the TOTP secret of a user (SSH front-end)
@@ -153,6 +155,8 @@ func main() {
 		err = cmdCheck(rest)
 	case "audit-verify":
 		err = cmdAuditVerify(rest)
+	case "audit-seal-init":
+		err = cmdAuditSealInit(rest)
 	case "config":
 		err = cmdConfig(rest)
 	case "version", "-v", "--version":

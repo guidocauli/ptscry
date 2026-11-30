@@ -449,6 +449,10 @@ func cmdMonitor(args []string) error {
 	if m.audit, err = openChainAudit(auditPath, m.global.AuditSyslog, m.global.AuditGroup); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
+	sealInfo, backupInfo, err := m.setupAuditExtras()
+	if err != nil {
+		return err
+	}
 
 	if err := checkPAMService(m.global.PAMService); err != nil {
 		return err
@@ -496,7 +500,7 @@ func cmdMonitor(args []string) error {
 	m.audit.log("monitor_start", fields{"pid": os.Getpid(), "version": progVersion, "resumed": resumed != nil,
 		"config": *cpath, "socket": sock, "yama_ptrace_scope": readTrim("/proc/sys/kernel/yama/ptrace_scope"),
 		"access_group": m.global.AccessGroup, "admin_group": m.global.AdminGroup, "admin_root_groups": strings.Join(m.global.AdminRootGroups, " "), "allow_root": m.global.AllowRoot,
-		"pam_service": m.global.PAMService, "frontend": m.global.Frontend})
+		"pam_service": m.global.PAMService, "frontend": m.global.Frontend, "audit_seal": sealInfo, "audit_backup": backupInfo})
 
 	if resumed != nil {
 		if err := m.resume(resumed); err != nil {
@@ -543,9 +547,11 @@ func cmdMonitor(args []string) error {
 			c.Close() // overloaded: shed load rather than queue
 		}
 	}
-	// ln closed by shutdown(): wait for it to finish.
-	time.Sleep(200 * time.Millisecond)
-	return nil
+	// ln closed by shutdown(), the only one that closes it: it ends the
+	// process (os.Exit) once the hosts are gone and the audit log is closed.
+	// Returning here would end it in the middle of that (sessions not ended
+	// by the monitor, no audit_close record).
+	select {}
 }
 
 func readTrim(p string) string {
@@ -582,8 +588,13 @@ func (m *monitor) reload() {
 		}
 	}
 	m.cfgMu.Lock()
+	old := m.global
 	m.cf, m.global = cf, cf.resolve("", nil)
 	m.cfgMu.Unlock()
+	if old.AuditSeal != ng.AuditSeal || old.AuditSealState != ng.AuditSealState || old.AuditBackupDir != ng.AuditBackupDir ||
+		old.AuditBackupSegment != ng.AuditBackupSegment || old.AuditBackupRequired != ng.AuditBackupRequired {
+		m.audit.log("config_reload_note", fields{"note": "audit_seal* and audit_backup* change at the next start or re-exec (ptscry admin reexec)"})
+	}
 	m.audit.setGroup(m.global.AuditGroup)
 	if err := m.audit.reopen(); err != nil {
 		fmt.Fprintf(os.Stderr, "ptscry: audit reopen failed: %v\n", err)
@@ -1738,4 +1749,40 @@ func monitorSelfTest(cpath string) error {
 	}
 	fmt.Println("configuration OK")
 	return nil
+}
+
+// setupAuditExtras turns on the sealing and the second copy of the audit log
+// (read at start and at re-exec only). A sealing state that exists but cannot
+// be used stops the monitor: silently writing unsealed records would look
+// like an attack to the auditor, and hide one.
+func (m *monitor) setupAuditExtras() (sealInfo, backupInfo string, err error) {
+	sealInfo, backupInfo = "off", "off"
+	if m.global.AuditSeal != "no" {
+		s, serr := loadSealer(m.global.AuditSealState)
+		switch {
+		case serr == nil:
+			m.audit.enableSeal(s)
+			e, _ := s.at(time.Now())
+			sealInfo = fmt.Sprintf("on (epoch %d, %s)", e, s.interval)
+		case errors.Is(serr, os.ErrNotExist) && m.global.AuditSeal == "auto":
+		case errors.Is(serr, os.ErrNotExist):
+			return "", "", fmt.Errorf("audit_seal = yes but %s does not exist: create it with ptscry audit-seal-init", m.global.AuditSealState)
+		default:
+			return "", "", fmt.Errorf("audit seal: %w", serr)
+		}
+	}
+	if m.global.AuditBackupDir != "" {
+		b, berr := newAuditBackup(m.global.AuditBackupDir, m.global.AuditBackupSegment, m.global.AuditBackupRequired)
+		if berr != nil {
+			if m.global.AuditBackupRequired {
+				return "", "", berr
+			}
+			m.audit.log("audit_backup_error", fields{"dir": m.global.AuditBackupDir, "error": clip(berr.Error(), 300)})
+			fmt.Fprintf(os.Stderr, "ptscry: %v (the monitor runs without the second copy until its next start)\n", berr)
+			return sealInfo, "failed", nil
+		}
+		m.audit.enableBackup(b)
+		backupInfo = b.dir
+	}
+	return sealInfo, backupInfo, nil
 }

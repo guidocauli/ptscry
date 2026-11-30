@@ -152,6 +152,30 @@ logrotate e reload), cosi' gli amministratori usano \fBaudit\-verify\fR senza ro
 .B audit_syslog = yes|no
 copia ogni record su syslog (facility \fBauthpriv\fR, programma \fBptscry\fR).
 .TP
+.B audit_seal = auto|yes|no
+sigillo \fIforward-secure\fR dell'audit: ogni record porta l'epoca (\fBsi\fR) e un HMAC-SHA256 (\fBmac\fR) con la
+chiave dell'epoca, che cambia a ogni epoca con una funzione a senso unico; sul server resta solo la chiave corrente.
+Chi diventa root non puo' alterare, togliere o retrodatare i record delle epoche passate senza che
+\fBaudit\-verify \-k\fR lo rilevi; puo' ancora cancellare il file o la sua coda (per questo la copia esterna).
+\fBauto\fR (default) sigilla se lo stato esiste (\fBaudit\-seal\-init\fR), \fByes\fR lo esige (senza stato il monitor
+non parte), \fBno\fR mai. Letto all'avvio e al re-exec.
+.TP
+.B audit_seal_state = \fI/percorso\fB
+stato del sigillo (default \fI/var/lib/ptscry/audit-seal.state\fR): root 0600 in una directory 0700.
+.TP
+.B audit_backup_dir = \fI/percorso\fB
+seconda copia dell'audit (default: nessuna; \fB%h\fR = host). Stessi record, a segmenti
+\fIaudit-AAAAMMGGThhmmssZ-SEQ.log\fR; ogni segmento completato e' riletto dallo storage, il suo SHA-256 scritto in
+\fINOME.sha256\fR e nell'audit (\fBaudit_backup_segment\fR), entrambi resi 0440 (su storage WORM li consolida). Viene
+creata solo l'ultima directory, sotto una esistente. Errori: \fBaudit_backup_error\fR, \fBaudit_backup_resumed\fR,
+\fBaudit_backup_lost\fR, \fBaudit_backup_gap\fR, \fBaudit_backup_mismatch\fR. Letto all'avvio e al re-exec.
+.TP
+.B audit_backup_segment = \fIdurata\fB
+durata di un segmento (default \fB1h\fR).
+.TP
+.B audit_backup_required = yes|no
+\fByes\fR: finche' la copia non riesce il monitor rifiuta nuove richieste (come per l'audit). Default \fBno\fR.
+.TP
 .B record_dir = \fI/percorso\fB
 directory delle registrazioni (default \fI/var/log/ptscry/rec\fR).
 .TP

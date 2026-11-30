@@ -243,7 +243,8 @@ func TestChainAuditResumeAndVerify(t *testing.T) {
 		b.log("four", nil)
 	}
 	b.f.Close()
-	n, err := verifyChain([]string{p})
+	res, err := verifyChain([]string{p}, nil)
+	n := res.records
 	if err != nil || n != 5 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -269,13 +270,13 @@ func TestChainDetectsTampering(t *testing.T) {
 		"swapped": {lines[0], lines[2], lines[1], lines[3], lines[4]},
 	} {
 		os.WriteFile(edit, []byte(strings.Join(mod, "\n")+"\n"), 0o600)
-		if _, err := verifyChain([]string{edit}); err == nil {
+		if _, err := verifyChain([]string{edit}, nil); err == nil {
 			t.Errorf("%s: tampering not detected", name)
 		}
 	}
 	// dropping the tail is invisible to a single file, which is why syslog forwarding matters
 	os.WriteFile(edit, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o600)
-	if _, err := verifyChain([]string{edit}); err != nil {
+	if _, err := verifyChain([]string{edit}, nil); err != nil {
 		t.Errorf("a truncated tail must still verify as a prefix: %v", err)
 	}
 }
@@ -356,7 +357,8 @@ func TestAuditSurvivesWriteFailure(t *testing.T) {
 	if !a.probe() {
 		t.Fatal("probe must recover once writing works")
 	}
-	n, err := verifyChain([]string{p})
+	res, err := verifyChain([]string{p}, nil)
+	n := res.records
 	if err != nil {
 		t.Fatalf("chain broken after recovery: %v", err)
 	}
@@ -392,7 +394,7 @@ func TestAuditQueueIsBounded(t *testing.T) {
 	if !a.probe() {
 		t.Fatal("no recovery")
 	}
-	if _, err := verifyChain([]string{a.path}); err != nil {
+	if _, err := verifyChain([]string{a.path}, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(a.path)
