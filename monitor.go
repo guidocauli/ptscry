@@ -1680,8 +1680,12 @@ func monitorSelfTest(cpath string) error {
 		return err
 	}
 	if g.Frontend {
+		// the front-end is optional: the monitor runs without it (it says why in
+		// the journal and the audit), so it is not a reason to refuse a start or
+		// a re-exec; "ptscry check" lists it as a fault
 		if _, _, err := buildFeInit(g); err != nil {
-			return fmt.Errorf("frontend: %w", err)
+			fmt.Printf("configuration OK, but the SSH front-end will not start: %v (see: sudo ptscry check)\n", err)
+			return nil
 		}
 	}
 	fmt.Println("configuration OK")

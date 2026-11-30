@@ -506,6 +506,11 @@ try:
     r = sh("setpriv", "--reuid=pt_alice", "--regid=pt_alice", "--init-groups", BIN, "check", "-c", CONF, env=ENV)
     out = r.stdout
     check("CRIT  A.8.20" not in out and "no certificates are accepted" in out, "check: no CA file is an INFO; files only root reads are not CRIT for a user " + out[-1500:])
+    write_conf(f"frontend_totp_dir = {KD}/no-such-totp-dir")
+    r = sh(BIN, "monitor", "-t", "-c", CONF, env=ENV)
+    check(r.returncode == 0 and "front-end will not start" in r.stdout, "monitor -t: a front-end that cannot start is a warning, not a refusal " + r.stdout.strip()[-200:])
+    r = sh(BIN, "admin", "reexec", env=ENV, timeout=90)
+    check(r.returncode == 0, "re-exec is not refused because of the front-end settings " + r.stderr.strip()[-200:])
     write_conf(); os.kill(mon.pid, signal.SIGHUP); time.sleep(2)
 
     print("== monitor failure closes the front-end too")
