@@ -157,7 +157,8 @@ func cmdAdmin(args []string) error {
 // copy (audit_backup_dir), whose SHA-256 files are checked too.
 func cmdAuditVerify(args []string) error {
 	fs := flag.NewFlagSet("audit-verify", flag.ContinueOnError)
-	keyFile := fs.String("k", "", "verification key of the seals (from ptscry audit-seal-init)")
+	var keyFiles multiFlag
+	fs.Var(&keyFiles, "k", "verification key of the seals (from ptscry audit-seal-init); repeat it, in order, for later sealing periods")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -165,12 +166,13 @@ func cmdAuditVerify(args []string) error {
 	if len(args) == 0 {
 		args = []string{defaultAuditLog}
 	}
-	var vk *verifyKey
-	if *keyFile != "" {
-		var err error
-		if vk, err = loadVerifyKey(*keyFile); err != nil {
+	var vks []*verifyKey
+	for _, kf := range keyFiles {
+		vk, err := loadVerifyKey(kf)
+		if err != nil {
 			return err
 		}
+		vks = append(vks, vk)
 	}
 	var files []string
 	segs := 0
@@ -194,7 +196,7 @@ func cmdAuditVerify(args []string) error {
 		}
 		files = append(files, a)
 	}
-	res, err := verifyChain(files, vk)
+	res, err := verifyChain(files, vks)
 	if err != nil {
 		fmt.Printf("FAIL after %d valid records: %v\n", res.records, err)
 		return &exitStatus{1}
@@ -206,10 +208,13 @@ func cmdAuditVerify(args []string) error {
 	switch {
 	case res.sealed == 0:
 		fmt.Println("not sealed: the chain alone does not resist someone who becomes root here (ptscry audit-seal-init)")
-	case vk == nil:
+	case len(vks) == 0:
 		fmt.Printf("sealed: %d records (epochs %d..%d), seals NOT checked: give the verification key with -k\n", res.sealed, res.epochs[0], res.epochs[1])
 	default:
 		fmt.Printf("OK: %d seals verified with the key (epochs %d..%d)\n", res.verified, res.epochs[0], res.epochs[1])
+		if res.periods > 0 {
+			fmt.Printf("note: %d new sealing period(s), verified with the following key(s)\n", res.periods)
+		}
 	}
 	if res.before > 0 && res.sealed > 0 {
 		fmt.Printf("note: the first %d records predate the sealing (not sealed)\n", res.before)
@@ -254,3 +259,9 @@ func waitReexec(id string) error {
 	}
 	return errors.New("the re-exec did not finish within 60 seconds: see \"sudo ptscry check\" and the audit log")
 }
+
+// multiFlag collects a repeated option (-k A -k B).
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }

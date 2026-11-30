@@ -37,6 +37,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -219,6 +220,7 @@ func (b *auditBackup) copyQueued() bool {
 	b.mu.Unlock()
 	if lost > 0 {
 		b.logf("audit_backup_lost", fields{"dir": b.dir, "count": lost})
+		b.finish() // the gap falls between two segments, each one stays whole
 	}
 	if len(batch) == 0 {
 		return true
@@ -293,6 +295,9 @@ func (b *auditBackup) finish() {
 	_ = f.Sync()
 	f.Close()
 	path := filepath.Join(b.dir, name)
+	if b.curDirty {
+		cutPartialLine(path) // a write that failed half way
+	}
 	if b.curRecs == 0 {
 		os.Remove(path)
 		return
@@ -359,7 +364,23 @@ func backupSegments(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(m) // the names start with the UTC time, then the first sequence number
+	// by the first sequence number in the name (a clock that went back must not
+	// reorder them), then by name
+	first := func(p string) uint64 {
+		b := strings.TrimSuffix(filepath.Base(p), ".log")
+		if i := strings.LastIndexByte(b, '-'); i >= 0 {
+			if n, err := strconv.ParseUint(b[i+1:], 10, 64); err == nil {
+				return n
+			}
+		}
+		return 0
+	}
+	sort.SliceStable(m, func(i, j int) bool {
+		if fi, fj := first(m[i]), first(m[j]); fi != fj {
+			return fi < fj
+		}
+		return m[i] < m[j]
+	})
 	return m, nil
 }
 
@@ -393,7 +414,14 @@ func (b *auditBackup) resume(mainPath string, seq uint64) {
 			break
 		}
 	}
-	if have >= seq {
+	if have > seq {
+		// the main log starts again from a lower number (a new log, not the one
+		// this copy comes from): its segments would not verify as one chain
+		b.logf("audit_backup_new_chain", fields{"dir": b.dir, "copy_last_seq": have, "log_seq": seq,
+			"note": "the audit log is not the one this copy comes from: use a new audit_backup_dir"})
+		return
+	}
+	if have == seq {
 		return
 	}
 	// the records after "have", from the rotated log and the current one

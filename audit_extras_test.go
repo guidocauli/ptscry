@@ -82,7 +82,7 @@ func TestAuditSealForwardSecure(t *testing.T) {
 	a.log("three", nil)
 	a.f.Close()
 
-	res, err := verifyChain([]string{p}, vk)
+	res, err := verifyChain([]string{p}, []*verifyKey{vk})
 	if err != nil || res.records != 4 || res.verified != 3 || res.before != 1 {
 		t.Fatalf("clean log: %+v %v", res, err)
 	}
@@ -128,7 +128,7 @@ func TestAuditSealForwardSecure(t *testing.T) {
 	if _, err := verifyChain([]string{edit}, nil); err != nil {
 		t.Fatalf("the plain chain cannot see a rewrite by root (this is why sealing exists): %v", err)
 	}
-	if _, err := verifyChain([]string{edit}, vk); err == nil || !strings.Contains(err.Error(), "seal does not match") {
+	if _, err := verifyChain([]string{edit}, []*verifyKey{vk}); err == nil || !strings.Contains(err.Error(), "seal does not match") {
 		t.Fatalf("a record of a past epoch rewritten with the current key must fail: %v", err)
 	}
 
@@ -136,7 +136,7 @@ func TestAuditSealForwardSecure(t *testing.T) {
 	// records keep their old seals, which cover the old "prev"
 	cut := append(append([][]byte(nil), lines[:2]...), lines[3:]...)
 	writeLines(t, edit, cut)
-	if _, err := verifyChain([]string{edit}, vk); err == nil {
+	if _, err := verifyChain([]string{edit}, []*verifyKey{vk}); err == nil {
 		t.Fatal("a removed record must be detected")
 	}
 
@@ -151,7 +151,7 @@ func TestAuditSealForwardSecure(t *testing.T) {
 	delete(r, "mac")
 	body, _ := json.Marshal(r)
 	writeLines(t, edit, append(append([][]byte(nil), lines...), sealLine(body, cur)))
-	if _, err := verifyChain([]string{edit}, vk); err == nil || !strings.Contains(err.Error(), "outside its seal epoch") {
+	if _, err := verifyChain([]string{edit}, []*verifyKey{vk}); err == nil || !strings.Contains(err.Error(), "outside its seal epoch") {
 		t.Fatalf("a backdated record must be detected: %v", err)
 	}
 
@@ -160,7 +160,7 @@ func TestAuditSealForwardSecure(t *testing.T) {
 	r["ts"] = time.Now().UTC().Format(time.RFC3339Nano)
 	body, _ = json.Marshal(r)
 	writeLines(t, edit, append(append([][]byte(nil), lines...), body))
-	if _, err := verifyChain([]string{edit}, vk); err == nil || !strings.Contains(err.Error(), "without seal") {
+	if _, err := verifyChain([]string{edit}, []*verifyKey{vk}); err == nil || !strings.Contains(err.Error(), "without seal") {
 		t.Fatalf("an unsealed record after sealing must fail: %v", err)
 	}
 
@@ -168,7 +168,7 @@ func TestAuditSealForwardSecure(t *testing.T) {
 	other := *vk
 	other.key0[0] ^= 1
 	other.ce, other.ck = 0, other.key0
-	if _, err := verifyChain([]string{p}, &other); err == nil {
+	if _, err := verifyChain([]string{p}, []*verifyKey{&other}); err == nil {
 		t.Fatal("a different key must not verify")
 	}
 
@@ -350,5 +350,105 @@ func TestAuditBackupRequired(t *testing.T) {
 	segs, _ := backupSegments(bdir)
 	if res, err := verifyChain(segs, nil); err != nil || res.records < 2 {
 		t.Fatalf("records kept while failing must be copied: %+v %v", res, err)
+	}
+}
+
+// Segments sort by their first sequence number, not by the time in the name
+// (a clock that went back).
+func TestBackupSegmentsOrder(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"audit-20260101T100000Z-000000000050.log", "audit-20260101T090000Z-000000000120.log", "audit-20260101T110000Z-000000000001.log"} {
+		_ = os.WriteFile(filepath.Join(dir, n), nil, 0o600)
+	}
+	segs, _ := backupSegments(dir)
+	var got []string
+	for _, s := range segs {
+		got = append(got, filepath.Base(s)[23:35])
+	}
+	if strings.Join(got, ",") != "000000000001,000000000050,000000000120" {
+		t.Fatalf("order: %v", got)
+	}
+}
+
+// audit-seal-init -force while the monitor runs: the monitor must not
+// overwrite the new state with its old key.
+func TestSealStateReinitNotOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := testSealer(t, dir, time.Second)
+	other := map[string]string{"t0": strconv.FormatInt(s.t0+999, 10), "interval": "1", "epoch": "1", "key": strings.Repeat("ab", 32)}
+	if err := writeSealFile(s.path, sealStateMagic, other); err != nil {
+		t.Fatal(err)
+	}
+	s.at(time.Now().Add(5 * time.Second)) // an epoch change: the monitor would save
+	b, _ := os.ReadFile(s.path)
+	if !strings.Contains(string(b), strings.Repeat("ab", 32)) || s.saveErr == "" {
+		t.Fatalf("the re-initialized state was overwritten: %s", b)
+	}
+}
+
+// Records queued while the disk failed are followed, once written, by a
+// record that says so (they may fall outside their seal epoch).
+func TestAuditDelayedRecordsReported(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "audit.log")
+	a, _ := openChainAudit(p, false)
+	a.log("ok", nil)
+	good := a.f
+	bad, _ := os.Open(os.DevNull) // read-only: writes fail
+	a.mu.Lock()
+	a.f = bad
+	a.mu.Unlock()
+	a.log("while_failing_1", nil)
+	a.log("while_failing_2", nil)
+	a.mu.Lock()
+	a.f = good
+	a.mu.Unlock()
+	a.log("after", nil)
+	a.f.Close()
+	var found map[string]any
+	for _, l := range readLines(t, p) {
+		var r map[string]any
+		_ = json.Unmarshal(l, &r)
+		if r["event"] == "audit_delayed_records" {
+			found = r
+		}
+	}
+	if found == nil || found["count"].(float64) < 2 {
+		t.Fatalf("audit_delayed_records missing or wrong: %v", found)
+	}
+	if res, err := verifyChain([]string{p}, nil); err != nil || res.records < 5 {
+		t.Fatalf("chain: %+v %v", res, err)
+	}
+}
+
+// A new sealing period (audit-seal-init -force): the old records verify with
+// the old key, the new ones with the new key, given in order.
+func TestAuditSealTwoPeriods(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "audit.log")
+	a, _ := openChainAudit(p, false)
+	s1, vk1 := testSealer(t, dir, time.Second)
+	a.enableSeal(s1)
+	a.log("old_1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	a.log("old_2", nil)
+	// new period: a different K(0), epochs from 1 again
+	var k0 [32]byte
+	copy(k0[:], bytes.Repeat([]byte{9}, 32))
+	t0 := time.Now().Unix() - 1
+	s2 := &sealer{path: filepath.Join(dir, "seal2.state"), t0: t0, interval: time.Second, epoch: 1, key: sealEvolve(k0)}
+	vk2 := &verifyKey{t0: t0, interval: time.Second, key0: k0, ck: k0}
+	a.enableSeal(s2)
+	a.log("new_1", nil)
+	a.f.Close()
+	if res, err := verifyChain([]string{p}, []*verifyKey{vk1, vk2}); err != nil || res.periods != 1 || res.verified != 3 {
+		t.Fatalf("two keys: %+v %v", res, err)
+	}
+	vk1.ce, vk1.ck = 0, vk1.key0
+	if _, err := verifyChain([]string{p}, []*verifyKey{vk1}); err == nil {
+		t.Fatal("the new period must not verify with the old key alone")
+	}
+	if _, err := verifyChain([]string{p}, nil); err != nil {
+		t.Fatalf("without keys the chain alone: %v", err)
 	}
 }

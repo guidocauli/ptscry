@@ -1738,6 +1738,9 @@ func monitorSelfTest(cpath string) error {
 	if err := checkPAMService(g.PAMService); err != nil {
 		return err
 	}
+	if err := checkAuditExtras(g); err != nil {
+		return err
+	}
 	if g.Frontend {
 		// the front-end is optional: the monitor runs without it (it says why in
 		// the journal and the audit), so it is not a reason to refuse a start or
@@ -1785,4 +1788,27 @@ func (m *monitor) setupAuditExtras() (sealInfo, backupInfo string, err error) {
 		backupInfo = b.dir
 	}
 	return sealInfo, backupInfo, nil
+}
+
+// checkAuditExtras refuses, before a start or a re-exec, what setupAuditExtras
+// would refuse: an unusable seal state, a required copy with no place to go.
+func checkAuditExtras(g config) error {
+	if g.AuditSeal != "no" {
+		_, err := loadSealer(g.AuditSealState)
+		switch {
+		case err == nil:
+		case errors.Is(err, os.ErrNotExist) && g.AuditSeal == "auto":
+		case errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("audit_seal = yes but %s does not exist: create it with ptscry audit-seal-init", g.AuditSealState)
+		default:
+			return fmt.Errorf("audit seal: %w", err)
+		}
+	}
+	if g.AuditBackupDir != "" && g.AuditBackupRequired {
+		d := expandBackupDir(g.AuditBackupDir)
+		if _, err := os.Stat(filepath.Dir(d)); err != nil {
+			return fmt.Errorf("audit_backup_required = yes but %s is missing (storage not mounted?)", filepath.Dir(d))
+		}
+	}
+	return nil
 }

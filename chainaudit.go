@@ -32,20 +32,22 @@ import (
 const genesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
 type chainAudit struct {
-	mu       sync.Mutex
-	path     string
-	f        *os.File
-	sl       *syslog.Writer
-	seq      uint64
-	prev     string
-	hostname string
-	failed   atomic.Bool
-	pending  []pendingRec // records not yet durably written (kept while the disk is failing)
-	dropped  int          // records lost because the pending queue overflowed
-	grouped  bool         // the group was applied (so that withdrawing it can be undone)
-	group    string       // audit_group: may read the log (root:group 0640); "" = root only
-	seal     *sealer      // forward-secure sealing (nil = off)
-	bk       *auditBackup // second copy (nil = off)
+	mu         sync.Mutex
+	path       string
+	f          *os.File
+	sl         *syslog.Writer
+	seq        uint64
+	prev       string
+	hostname   string
+	failed     atomic.Bool
+	pending    []pendingRec // records not yet durably written (kept while the disk is failing)
+	dropped    int          // records lost because the pending queue overflowed
+	grouped    bool         // the group was applied (so that withdrawing it can be undone)
+	group      string       // audit_group: may read the log (root:group 0640); "" = root only
+	seal       *sealer      // forward-secure sealing (nil = off)
+	delayed    int          // records queued while writing failed, written later
+	delaySince string       // time of the first of them
+	bk         *auditBackup // second copy (nil = off)
 }
 
 // pendingRec is a record waiting to be written. Its sequence number and chain
@@ -190,6 +192,12 @@ func (a *chainAudit) log(event string, f fields) {
 		rec[k] = v
 	}
 	a.pending = append(a.pending, pendingRec{event, rec, time.Now().UTC().Format(time.RFC3339Nano)})
+	if a.failed.Load() {
+		if a.delayed == 0 {
+			a.delaySince = a.pending[len(a.pending)-1].ts
+		}
+		a.delayed++
+	}
 	if len(a.pending) > maxPending {
 		over := len(a.pending) - maxPending
 		a.pending = append([]pendingRec(nil), a.pending[over:]...)
@@ -216,6 +224,14 @@ func (a *chainAudit) flushLocked() {
 	}
 	a.pending = nil
 	a.failed.Store(false)
+	if a.delayed > 0 {
+		// said in the log itself: with sealing, a record written much later
+		// than its time is reported by audit-verify -k as outside its epoch
+		n, since := a.delayed, a.delaySince
+		a.delayed = 0
+		a.writeOne("audit_delayed_records", map[string]any{"count": n, "since": since},
+			time.Now().UTC().Format(time.RFC3339Nano))
+	}
 }
 
 // writeOne appends one record (sequence number, previous hash) and syncs it.
@@ -404,12 +420,20 @@ type verifyResult struct {
 	verified int // of those, checked with the verification key
 	before   int // records before the first sealed one (sealing started later)
 	epochs   [2]uint64
+	periods  int // changes of verification key (new sealing periods)
 }
 
 // verifyChain checks the given log files, in order, as one chain; with vk
 // also the seals (MAC with the key of their epoch, epochs that never go
 // back, times inside their epoch, no unsealed record once sealing began).
-func verifyChain(paths []string, vk *verifyKey) (res verifyResult, err error) {
+func verifyChain(paths []string, vks []*verifyKey) (res verifyResult, err error) {
+	// several keys: one per sealing period (audit-seal-init -force), in order;
+	// the next one takes over where the epochs start again
+	ki := 0
+	var vk *verifyKey
+	if len(vks) > 0 {
+		vk = vks[0]
+	}
 	var lastHash string
 	var lastSeq, lastSI uint64
 	first, sealing := true, false
@@ -454,8 +478,13 @@ func verifyChain(paths []string, vk *verifyKey) (res verifyResult, err error) {
 				if r.MAC == "" || r.SI == nil {
 					return res, bad("incomplete seal")
 				}
-				if sealing && *r.SI < lastSI {
-					return res, bad("seal epoch goes back (%d after %d): record inserted or reordered", *r.SI, lastSI)
+				if vk != nil && sealing && *r.SI < lastSI {
+					if ki+1 >= len(vks) {
+						return res, bad("seal epoch goes back (%d after %d): record inserted or reordered, or a new sealing period (give its key too: -k OLD -k NEW)", *r.SI, lastSI)
+					}
+					ki++
+					vk = vks[ki]
+					res.periods++
 				}
 				if !sealing {
 					res.epochs[0] = *r.SI
@@ -468,7 +497,15 @@ func verifyChain(paths []string, vk *verifyKey) (res verifyResult, err error) {
 					if body == nil || mac != r.MAC {
 						return res, bad("seal not in its place")
 					}
-					if !hmac.Equal([]byte(sealMAC(vk.keyAt(*r.SI), body)), []byte(strings.ToLower(mac))) {
+					ok := hmac.Equal([]byte(sealMAC(vk.keyAt(*r.SI), body)), []byte(strings.ToLower(mac)))
+					if !ok && ki+1 < len(vks) && hmac.Equal([]byte(sealMAC(vks[ki+1].keyAt(*r.SI), body)), []byte(strings.ToLower(mac))) {
+						// a new sealing period that starts at an epoch not lower than the last one
+						ki++
+						vk = vks[ki]
+						res.periods++
+						ok = true
+					}
+					if !ok {
 						return res, bad("seal does not match: the record was altered, or written with a later key (epoch %d)", *r.SI)
 					}
 					ts, terr := time.Parse(time.RFC3339Nano, r.TS)

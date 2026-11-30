@@ -179,6 +179,7 @@ cronologico, sono verificati come un'unica catena (rotazione). Senza argomenti v
 \fI/var/log/ptscry/audit.log\fR. Con \fB\-k\fR (la chiave di verifica di \fBaudit\-seal\-init\fR) verifica anche i
 sigilli: HMAC dell'epoca, epoche che non tornano indietro, orari dentro la loro epoca, nessun record senza sigillo
 dopo l'inizio. Una directory e' la copia di \fBaudit_backup_dir\fR: segmenti in ordine e i loro \fI.sha256\fR.
+Piu' periodi di sigillo (\fBaudit\-seal\-init \-force\fR): \fB\-k\fR ripetuto, una chiave per periodo, in ordine.
 Esce con 1 se qualcosa non torna.
 .TP
 .B audit\-seal\-init [\-interval \fIdurata\fB] [\-o \fIfile\fB] [\-state \fIfile\fB] [\-force]

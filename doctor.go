@@ -734,11 +734,15 @@ func (d *doctor) auditExtras(g config) {
 	default:
 		last := segs[len(segs)-1]
 		st, _ := os.Stat(last)
-		if n, err := verifySegmentHashes(segs); err != nil {
+		recent := segs // only the latest ones here: all of them with ptscry audit-verify DIR
+		if len(recent) > 48 {
+			recent = recent[len(recent)-48:]
+		}
+		if n, err := verifySegmentHashes(recent); err != nil {
 			d.bad("A.5.33", "audit backup: "+err.Error())
 		} else if st != nil {
 			age := time.Since(st.ModTime()).Round(time.Second)
-			msg := fmt.Sprintf("audit copied to %s: %d segments, %d with their SHA-256 verified; last written %s ago", dir, len(segs), n, age)
+			msg := fmt.Sprintf("audit copied to %s: %d segments, the last %d checked against their SHA-256; last written %s ago (all: ptscry audit-verify %s)", dir, len(segs), n, age, dir)
 			d.ok("A.5.33", msg+" (the monitor reports a failing copy in the audit: audit_backup_error)")
 		}
 	}

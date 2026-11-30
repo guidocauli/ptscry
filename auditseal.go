@@ -209,6 +209,16 @@ func (s *sealer) at(t time.Time) (uint64, [32]byte) {
 // on disk still evolves to it) but leaves an older key on the disk: it is
 // reported (saveErr, ptscry check).
 func (s *sealer) save() {
+	if b, err := os.ReadFile(s.path); err == nil {
+		if kv, err := parseSealFile(b, sealStateMagic); err == nil && kv["t0"] != strconv.FormatInt(s.t0, 10) {
+			// audit-seal-init -force made a new state while this monitor runs:
+			// keep it (its verification key was handed out); the monitor goes
+			// on with its own key until the re-exec that loads the new one
+			s.saveErr = "the state on disk was re-initialized: re-exec the monitor (ptscry admin reexec) to use it"
+			fmt.Fprintf(os.Stderr, "ptscry: audit seal: %s\n", s.saveErr)
+			return
+		}
+	}
 	if err := writeSealFile(s.path, sealStateMagic, map[string]string{
 		"t0": strconv.FormatInt(s.t0, 10), "interval": strconv.FormatInt(int64(s.interval/time.Second), 10),
 		"epoch": strconv.FormatUint(s.epoch, 10), "key": hex.EncodeToString(s.key[:]),
@@ -386,6 +396,9 @@ func cmdAuditSealInit(args []string) error {
 		k0[i] = 0
 	}
 	fmt.Printf("%s\n# ptscry - Guido Cauli <guido.cauli@gmail.com>\nt0 %s\ninterval %s\nkey0 %s\n", sealVerifyMagic, verify["t0"], ivs, verify["key0"])
+	if *force {
+		fmt.Fprintln(os.Stderr, "ptscry: new state: re-exec the monitor NOW (sudo ptscry admin reexec); records sealed before stay verifiable only with the OLD verification key")
+	}
 	fmt.Fprintf(os.Stderr, `
 ptscry: audit sealing ready (%s, epochs of %s).
 The lines above are the VERIFICATION KEY: save them in a file OFF this computer
