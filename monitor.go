@@ -319,12 +319,60 @@ func checkPAMService(svc string) error {
 	if err := pamAvailable(); err != nil {
 		return fmt.Errorf("pam_service is set but %w (install libpam, or set pam_service = off)", err)
 	}
-	for _, d := range []string{"/etc/pam.d/", "/usr/lib/pam.d/", "/usr/etc/pam.d/"} {
+	if p := pamServicePath(svc); p != "" {
+		if err := checkTrusted(p, true); err != nil {
+			return err
+		}
+		// an include of a service this system does not have makes PAM deny every session
+		if miss := pamMissingIncludes(p); len(miss) > 0 {
+			return fmt.Errorf("%s includes %s, missing on this system: %s", p, strings.Join(miss, ", "), pamFixHint)
+		}
+		return nil
+	}
+	return fmt.Errorf("PAM service file /etc/pam.d/%s not found: %s, or set pam_service = off", svc, pamFixHint)
+}
+
+var pamDirs = []string{"/etc/pam.d/", "/usr/lib/pam.d/", "/usr/etc/pam.d/"}
+
+const pamFixHint = "write it for this distribution with: sudo sh /usr/share/ptscry/ptscry-pam.sh --fix /etc/pam.d/ptscry " +
+	"(or ptscry-pam.sh from the package, or contrib/pam.d/ in the sources)"
+
+// pamServicePath is the file of a PAM service ("" when there is none).
+func pamServicePath(svc string) string {
+	for _, d := range pamDirs {
 		if _, err := os.Stat(d + svc); err == nil {
-			return checkTrusted(d+svc, true)
+			return d + svc
 		}
 	}
-	return fmt.Errorf("PAM service file /etc/pam.d/%s not found (install contrib/pam.d/ptscry, or set pam_service = off)", svc)
+	return ""
+}
+
+// pamMissingIncludes lists the services a PAM file includes (include,
+// substack, @include) that do not exist here: e.g. system-auth on Debian or
+// openSUSE, common-account on Fedora.
+func pamMissingIncludes(path string) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var miss []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		f := strings.Fields(l)
+		svc := ""
+		switch {
+		case len(f) >= 2 && f[0] == "@include":
+			svc = f[1]
+		case len(f) >= 3 && (f[1] == "include" || f[1] == "substack"):
+			svc = f[2]
+		}
+		if svc != "" && pamServicePath(svc) == "" {
+			miss = append(miss, svc)
+		}
+	}
+	return miss
 }
 
 // ensureRootDir creates dir if needed and verifies it is a real directory

@@ -112,7 +112,7 @@ Nelle release i pacchetti del server sono in `ptscry-VERSIONE-server-linux.tar.g
 
 Per arm64 da un PC amd64 serve il compilatore incrociato (`gcc-aarch64-linux-gnu libc6-dev-arm64-cross`); senza, lo script salta arm64. Il binario e' compilato con cgo (utenti FreeIPA/SSSD e PAM) e richiede glibc 2.34 o successiva (RHEL 8 e Debian 11 no:
 li' si compila sul posto con `make build`). Il pacchetto installa `/usr/bin/ptscry`, la unit `ptscry-monitor.service`
-(non abilitata), `/etc/ptscry/ptscry.conf`, `/etc/pam.d/ptscry` (variante Debian o RHEL), logrotate, tmpfiles, man page
+(non abilitata), `/etc/ptscry/ptscry.conf`, `/etc/pam.d/ptscry` (riscritto per la distribuzione se include un servizio PAM che li' non c'e', es. `system-auth` su openSUSE), logrotate, tmpfiles, man page
 e documenti in `/usr/share/doc/ptscry` (snippet sshd, rsyslog, Wazuh, Elastic). Crea i gruppi `ptscry` e `ptscry-admins` se
 mancano e imposta `kernel.yama.ptrace_scope = 1` solo se il valore attuale e' piu' basso. **Non avvia e non riavvia mai il
 monitor** (un riavvio chiuderebbe le sessioni): dopo un aggiornamento si passa alla nuova versione con `ptscry admin reexec`.
@@ -752,7 +752,12 @@ conservano per il periodo deciso (6.4) e poi si tolgono a mano (`sudo rm -rf /va
 creati in IPA restano: si tolgono con `ipa group-del`. Le impostazioni degli utenti (`~/.config/ptscry`) non si toccano.
 
 ### 8.1 Passando alla 0.3.0 (sessioni PAM)
-`make install` crea `/etc/pam.d/ptscry` se manca (modelli in `contrib/pam.d/`, per Debian o RHEL). Con FreeIPA
+`make install`, `install.sh` e i pacchetti creano `/etc/pam.d/ptscry` con `contrib/pam.d/ptscry-pam.sh`, che lo scrive per la
+distribuzione: lo stack `account` comune (`common-account` su Debian, Ubuntu, openSUSE; `system-auth` su Fedora, RHEL,
+Alma, Rocky, Arch, Gentoo, Void; `base-account` su Alpine) e solo i moduli installati. Un file esistente non si tocca,
+a meno che includa un servizio che non esiste (allora lo riscrive e tiene il vecchio come `ptscry.bak`). Il monitor
+rifiuta di partire con un file che include un servizio mancante (PAM negherebbe ogni sessione) e `ptscry check` lo
+segnala come CRIT; si ripara con `sudo sh /usr/share/ptscry/ptscry-pam.sh --fix /etc/pam.d/ptscry`. Con FreeIPA
 crea il servizio HBAC `ptscry` e assegnalo alle regole di accesso, altrimenti `launch_failed` con `stage=account`.
 Il binario deve essere compilato con cgo (`make build`); un binario statico rifiuta `pam_service` e si usa
 `pam_service = off`. `ptscry check` controlla libpam, il file PAM, `pam_loginuid`/`pam_limits` e `/proc/self/loginuid`.

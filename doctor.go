@@ -230,16 +230,13 @@ func cmdCheck(args []string) error {
 			d.warnf("A.8.5", "libpam.so.0 cannot be loaded: the monitor will refuse to start")
 		default:
 			d.ok("A.8.5", "libpam available")
-			path := ""
-			for _, dir := range []string{"/etc/pam.d/", "/usr/lib/pam.d/", "/usr/etc/pam.d/"} {
-				if _, err := os.Stat(dir + g.PAMService); err == nil {
-					path = dir + g.PAMService
-					break
-				}
-			}
+			path := pamServicePath(g.PAMService)
 			if path == "" {
-				d.warnf("A.8.5", "PAM service file /etc/pam.d/"+g.PAMService+" not found (install contrib/pam.d/ptscry.*)")
+				d.bad("A.8.5", "PAM service file /etc/pam.d/"+g.PAMService+" not found: the monitor will refuse to start; "+pamFixHint)
 			} else {
+				if miss := pamMissingIncludes(path); len(miss) > 0 {
+					d.bad("A.8.5", path+" includes "+strings.Join(miss, ", ")+", missing on this system: every session would be denied; "+pamFixHint)
+				}
 				if err := checkTrusted(path, true); err != nil {
 					d.warnf("A.8.9", "PAM service file: "+err.Error())
 				} else {

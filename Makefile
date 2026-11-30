@@ -73,7 +73,7 @@ install: build groups
 	  else ln -sfn $(PREFIX)/bin/$(BIN) /usr/bin/$(BIN) && echo "link: /usr/bin/$(BIN) -> $(PREFIX)/bin/$(BIN)"; fi; fi
 	install -d -o root -g root -m 0755 /etc/ptscry
 	test -e /etc/ptscry/ptscry.conf || install -o root -g root -m 0644 contrib/ptscry.conf /etc/ptscry/ptscry.conf
-	test -e /etc/pam.d/ptscry || install -o root -g root -m 0644 contrib/pam.d/ptscry.$$(test -e /etc/debian_version && echo debian || echo rhel) /etc/pam.d/ptscry
+	sh contrib/pam.d/ptscry-pam.sh --fix /etc/pam.d/ptscry
 	install -o root -g root -m 0644 contrib/systemd/ptscry-monitor.service /etc/systemd/system/ptscry-monitor.service
 	install -o root -g root -m 0644 contrib/logrotate.d/ptscry /etc/logrotate.d/ptscry
 	install -o root -g root -m 0644 contrib/tmpfiles.d/ptscry.conf /etc/tmpfiles.d/ptscry.conf

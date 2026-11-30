@@ -6,6 +6,9 @@ set -e
 for g in ptscry ptscry-admins; do
   getent group "$g" >/dev/null 2>&1 || groupadd -r "$g" || true
 done
+# /etc/pam.d/ptscry for this distribution: the packaged one includes system-auth
+# (rpm) or common-account (deb); openSUSE, for one, has no system-auth
+sh /usr/share/ptscry/ptscry-pam.sh --fix /etc/pam.d/ptscry || true
 command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create /usr/lib/tmpfiles.d/ptscry.conf || true
 # kernel.yama.ptrace_scope >= 1, never lowering a stricter value (as "make sysctl")
 cur=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || true)

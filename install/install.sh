@@ -311,15 +311,13 @@ server_install() {
   fi
   # PAM (pam_service = ptscry: without it the monitor refuses to start), as the
   # packages and "make install" do; logrotate; ptrace_scope >= 1 (never lowered)
-  if [ ! -e /etc/pam.d/ptscry ]; then
-    local pv=rhel
-    [ -e /etc/debian_version ] && pv=debian
-    if f=$(find_file "ptscry.pam.$pv"); then
-      install -o root -g root -m 0644 "$f" /etc/pam.d/ptscry
-      say "server: /etc/pam.d/ptscry installed ($pv)"
-    else
-      say "server: WARNING: /etc/pam.d/ptscry is missing and this package has no copy: the monitor will not start (contrib/pam.d)"
-    fi
+  # written for this distribution (account stack, installed modules); an
+  # existing one is kept unless it includes a PAM service missing here
+  if f=$(find_file ptscry-pam.sh); then
+    sh "$f" --fix /etc/pam.d/ptscry
+    say "server: /etc/pam.d/ptscry ready ($(sed -n 's/^account *include *//p' /etc/pam.d/ptscry | head -n1))"
+  elif [ ! -e /etc/pam.d/ptscry ]; then
+    say "server: WARNING: /etc/pam.d/ptscry is missing and this package has no ptscry-pam.sh: the monitor will not start"
   fi
   if [ ! -e /etc/logrotate.d/ptscry ] && [ -d /etc/logrotate.d ] && f=$(find_file ptscry.logrotate); then
     install -o root -g root -m 0644 "$f" /etc/logrotate.d/ptscry
@@ -362,7 +360,7 @@ user_server_note() {
   [ "$SERVER" = yes ] && say "note: --server is for --system installs (the server of the computer needs root); in your home \"ptscry\" is already $BIN/ptscry"
   for p in /proc/[0-9]*; do
     [ "$(stat -c %u "$p" 2>/dev/null)" = "$(id -u)" ] || continue
-    case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in *"ptscry host"*) ;; *) continue ;; esac
+    is_ptscry "$p" host || continue
     e=$(readlink "$p/exe" 2>/dev/null || true)
     case "$e" in *" (deleted)"|"$OLDLIB"/*)
       say "note: your ptscry host (sessions without server, pid ${p#/proc/}) still runs the old program: it switches when it ends; \"ptscry stop\" ends it now, with its sessions"
@@ -376,6 +374,15 @@ user_server_note() {
       say "note: the ptscry server of this computer ($path) is ${old:-of an unknown version}: to update it to $new, as root: sudo ./install.sh --server-only"
     fi
   fi
+}
+
+# is_ptscry /proc/PID SUB: the process is "ptscry SUB ..." (its program is
+# called ptscry and its first argument is SUB), not a shell or an editor whose
+# command line merely mentions it
+is_ptscry() {
+  local a0 a1
+  { IFS= read -r -d '' a0 && IFS= read -r -d '' a1; } < "$1/cmdline" 2>/dev/null || return 1
+  [ "${a0##*/}" = ptscry ] && [ "$a1" = "$2" ]
 }
 
 # server_sessions: how many sessions the running monitor has ("" = unknown)
@@ -412,7 +419,7 @@ server_uninstall() {
   # without systemd (or started by hand): the monitor processes of root
   for q in /proc/[0-9]*; do
     [ "$(stat -c %u "$q" 2>/dev/null)" = 0 ] || continue
-    case "$(tr '\0' ' ' 2>/dev/null < "$q/cmdline")" in "ptscry monitor"*|*"/ptscry monitor"*) kill -TERM "${q#/proc/}" 2>/dev/null || true ;; esac
+    if is_ptscry "$q" monitor; then kill -TERM "${q#/proc/}" 2>/dev/null || true; fi
   done
   u=/etc/systemd/system/ptscry-monitor.service
   if [ -f "$u" ] && grep -q "ptscry monitor" "$u"; then rm -f "$u"; say "server: removed $u"; fi
@@ -430,7 +437,7 @@ server_uninstall() {
     for g in ptscry-admins ptscry; do
       if getent group "$g" >/dev/null 2>&1 && groupdel "$g" 2>/dev/null; then say "server: removed the group $g"; fi
     done
-    for f in /etc/pam.d/ptscry /etc/logrotate.d/ptscry /etc/sysctl.d/60-ptscry.conf; do
+    for f in /etc/pam.d/ptscry /etc/pam.d/ptscry.bak /etc/logrotate.d/ptscry /etc/sysctl.d/60-ptscry.conf; do
       if [ -f "$f" ] && grep -q -i ptscry "$f"; then rm -f "$f"; say "server: removed $f"; fi
     done
   else

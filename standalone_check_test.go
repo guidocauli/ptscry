@@ -39,3 +39,28 @@ func TestCheckTrustedBy(t *testing.T) {
 		t.Errorf("missing and not required: %v", err)
 	}
 }
+
+// A PAM file that includes a service missing on this distribution makes PAM
+// deny every session: the monitor refuses it at start, check reports it.
+func TestPAMMissingIncludes(t *testing.T) {
+	have := ""
+	for _, s := range []string{"common-account", "system-auth", "base-account", "other"} {
+		if pamServicePath(s) != "" {
+			have = s
+			break
+		}
+	}
+	if have == "" {
+		t.Skip("no PAM services here")
+	}
+	f := filepath.Join(t.TempDir(), "ptscry")
+	body := "#%PAM-1.0\naccount include " + have + " # ok\n#account include nope-commented\n" +
+		"account include no-such-svc-x\nsession substack no-such-svc-y\n@include no-such-svc-z\nsession required pam_limits.so\n"
+	if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(pamMissingIncludes(f), ",")
+	if got != "no-such-svc-x,no-such-svc-y,no-such-svc-z" {
+		t.Errorf("missing includes = %q", got)
+	}
+}
