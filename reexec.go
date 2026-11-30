@@ -44,6 +44,7 @@ const resumeEnv = "PTSCRY_RESUME_FD"
 type resumeFile struct {
 	Version  int          `json:"version"`
 	From     string       `json:"from_version"`
+	ReexecID string       `json:"reexec_id,omitempty"` // asked by "ptscry admin reexec"
 	Listener int          `json:"listener_fd"`
 	ReqSeq   uint64       `json:"req_seq"`
 	Hosts    []resumeHost `json:"hosts"`
@@ -298,6 +299,37 @@ func ownChild(pid int) bool {
 	return ok && pp == os.Getpid()
 }
 
+func (m *monitor) setReexec(id, stat, msg string) {
+	m.reexecMu2.Lock()
+	m.reexecID, m.reexecStat, m.reexecMsg = id, stat, msg
+	m.reexecMu2.Unlock()
+}
+
+func (m *monitor) getReexec() (string, string, string) {
+	m.reexecMu2.Lock()
+	defer m.reexecMu2.Unlock()
+	return m.reexecID, m.reexecStat, m.reexecMsg
+}
+
+// reexecCheck: the program at the monitor's path runs and accepts the
+// configuration (also done by reexec; here to answer before starting).
+func (m *monitor) reexecCheck() error {
+	if m.stopReq.Load() || m.isStopping() {
+		return errors.New("the monitor is stopping")
+	}
+	exe := strings.TrimSuffix(m.exe, " (deleted)")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, exe, "version").Output()
+	if err != nil || !strings.Contains(string(out), progName) {
+		return fmt.Errorf("%s does not run (%v)", exe, err)
+	}
+	if tout, terr := exec.CommandContext(ctx, exe, "monitor", "-t", "-c", m.cfgPath).CombinedOutput(); terr != nil {
+		return fmt.Errorf("the new program refuses this installation: %s", strings.TrimSpace(string(tout)))
+	}
+	return nil
+}
+
 // reexec replaces this process's program with the one installed at the same
 // path. It returns only if that failed (and the monitor is then running as before).
 func (m *monitor) reexec(reason string) (err error) {
@@ -362,6 +394,9 @@ func (m *monitor) reexec(reason string) (err error) {
 		return fd, nil
 	}
 	st := resumeFile{Version: resumeVersion, From: progVersion, ReqSeq: m.reqSeq.Load()}
+	if id, stat, _ := m.getReexec(); stat == "pending" {
+		st.ReexecID = id
+	}
 	if st.Listener, err = keep(sockFD(m.ln)); err != nil {
 		return abort(err)
 	}
@@ -596,6 +631,9 @@ func (m *monitor) resume(st *resumeFile) error {
 		} else {
 			syscall.Close(st.FE.FD)
 		}
+	}
+	if st.ReexecID != "" {
+		m.setReexec(st.ReexecID, "ok", "")
 	}
 	m.audit.log("monitor_resumed", fields{"from_version": st.From, "to_version": progVersion,
 		"hosts": len(m.hosts), "sessions": nsess, "launchers": nl, "hosts_lost": lost, "front_end": m.feAdopt != nil})

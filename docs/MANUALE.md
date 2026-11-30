@@ -486,7 +486,7 @@ il monitor non apre percorsi per conto d'altri.
 Ci sono due livelli di amministratori:
 
 - **`admin_root_groups`** (in `[global]`, per esempio un gruppo di FreeIPA/LDAP: `admin_root_groups = ipa-sysadmins`): i
-  membri amministrano ptscry **con l'autorita' di root**: tutte le operazioni `admin`, `admin reexec`, `admin setup`
+  membri amministrano ptscry **con l'autorita' di root**: tutte le operazioni `admin`, `admin setup`
   senza limiti (anche `-create` e `-shell`) e decidono chi e' in `admin_group`. Nell'audit `root_authority: true`.
 - **`admin_group`** (es. `ptscry-admins` locale): gestiscono utenti e chiavi con questi limiti:
   - niente account di sistema: `-create`/`-shell` no, e non si aggiungono utenti con UID sotto `UID_MIN`
@@ -682,7 +682,7 @@ caricata. Per usare la nuova versione **dalla 0.5.4** non serve riavviare: `ptsc
 ```
 make install                 # sostituisce il binario (rename: i processi in corso non sono toccati)
 ptscry monitor -t            # facoltativo: config e installazione accettate dal nuovo programma?
-ptscry admin reexec          # solo root; equivale a: kill -USR2 $(systemctl show -p MainPID --value ptscry-monitor)
+ptscry admin reexec          # root o un amministratore (admin_root_groups, admin_group); come kill -USR2 al monitor
 ```
 Il monitor **si rilancia come lo stesso processo** (stesso pid: systemd non vede alcun riavvio) con il programma
 nuovo. Host, launcher e front-end sono suoi figli e restano tali; i canali che li legano a lui (socket di controllo, socket
@@ -701,6 +701,10 @@ corso (si riprova dopo qualche secondo) o se lo stato non puo' stare in un files
 - se il monitor muore per altre cause (crash, `restart`, SIGKILL) le sessioni terminano come prima: non c'e' nessuna
   sessione senza audit;
 - il rate limit per uid si azzera; i record di audit del microsecondo tra la chiusura del file e l'`exec` possono perdersi.
+
+`ptscry admin reexec` aspetta l'esito (al massimo 60 secondi) ed esce con **0** quando il monitor gira con il nuovo
+programma (`monitor re-executed: now VERSIONE`), con **1** e il motivo quando la sostituzione e' rifiutata o non si
+completa (il monitor resta quello di prima). Un utente che non e' amministratore riceve il motivo del rifiuto.
 
 ### 8.1 Passando alla 0.3.0 (sessioni PAM)
 `make install` crea `/etc/pam.d/ptscry` se manca (modelli in `contrib/pam.d/`, per Debian o RHEL). Con FreeIPA

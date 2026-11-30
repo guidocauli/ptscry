@@ -116,6 +116,12 @@ type monitor struct {
 	frozen   atomic.Bool  // a re-exec is under way: no new work
 	stopReq  atomic.Bool  // a stop was requested: a re-exec must not go ahead
 	reexecMu sync.Mutex
+	// the last re-exec asked by an administrator, for "ptscry admin reexec"
+	// to wait for its outcome (it survives the exec through the state file)
+	reexecMu2  sync.Mutex
+	reexecID   string
+	reexecStat string // "pending", "ok", "failed"
+	reexecMsg  string
 	// freezeMu: every request handler holds it for reading while it works; a
 	// re-exec takes it for writing, which waits for the handlers to finish and
 	// keeps new ones from starting.
@@ -702,7 +708,7 @@ func validOpFields(hl *hello) error {
 
 func validHello(hl *hello) error {
 	switch hl.Op {
-	case "new", "attach", "list", "kill", "freeze", "thaw", "stop", "admin-list", "admin-kill", "admin-stop", "admin-reexec", "admin-setup",
+	case "new", "attach", "list", "kill", "freeze", "thaw", "stop", "admin-list", "admin-kill", "admin-stop", "admin-reexec", "admin-reexec-status", "admin-setup",
 		"fe-keys", "fe-gate", "fe-totp", "fe-report",
 		"rename", "notify", "send-keys", "layout-set", "layout-get", "layout-list", "layout-del":
 	default:
@@ -1455,7 +1461,7 @@ func (m *monitor) handleAdmin(fc *framed, hl *hello, cred *syscall.Ucred, req ui
 		}
 	}
 	if !allowed {
-		m.deny(fc, req, uid, who, "not an administrator", "")
+		m.deny(fc, req, uid, who, "not an administrator", "access denied: "+who+" is not an administrator of ptscry (root, admin_root_groups, or admin_group "+global.AdminGroup+")")
 		return
 	}
 	switch hl.Op {
@@ -1498,16 +1504,36 @@ func (m *monitor) handleAdmin(fc *framed, hl *hello, cred *syscall.Ucred, req ui
 		_ = replyOK(fc, okReply{Message: "done", Text: out})
 
 	case "admin-reexec":
-		if !rootLike {
-			m.deny(fc, req, uid, who, "only root (or admin_root_groups) may re-exec the monitor", "")
+		// any administrator: it only runs again the root-owned program the
+		// monitor was started from, after checking that it works here
+		m.audit.log("admin_reexec", fields{"req": req, "admin_uid": uid, "admin": who})
+		if err := m.reexecCheck(); err != nil {
+			m.audit.log("monitor_reexec_failed", fields{"reason": "admin", "error": clip(err.Error(), 300)})
+			replyErr(fc, "re-exec refused, the monitor keeps running "+progVersion+": "+err.Error())
 			return
 		}
-		m.audit.log("admin_reexec", fields{"req": req, "admin_uid": uid, "admin": who})
-		_ = replyOK(fc, okReply{Message: "re-exec requested: see the audit log (monitor_resumed, or monitor_reexec_failed)"})
+		id := fmt.Sprintf("%d-%d", os.Getpid(), req)
+		m.setReexec(id, "pending", "")
+		_ = replyOK(fc, okReply{Message: id})
 		go func() {
 			time.Sleep(200 * time.Millisecond) // let this request finish: the re-exec waits for the handlers
-			_ = m.reexec("admin")
+			if err := m.reexec("admin"); err != nil {
+				m.setReexec(id, "failed", err.Error())
+			}
 		}()
+
+	case "admin-reexec-status":
+		id, stat, msg := m.getReexec()
+		switch {
+		case hl.Name == "" || id != hl.Name:
+			// not this monitor's: after an exec from a monitor that did not
+			// keep the outcome, the version says whether it worked
+			replyErr(fc, "unknown re-exec; monitor version "+progVersion)
+		case stat == "failed":
+			replyErr(fc, "re-exec failed, the monitor keeps running "+progVersion+": "+msg)
+		default:
+			_ = replyOK(fc, okReply{Message: stat + " " + progVersion})
+		}
 
 	case "admin-kill", "admin-stop":
 		var target *mhost

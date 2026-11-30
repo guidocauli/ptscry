@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 )
 
 // cmdLogin is meant as sshd's ForceCommand: it turns an SSH login into a
@@ -127,6 +128,9 @@ func cmdAdmin(args []string) error {
 		return err
 	}
 	fc.c.Close()
+	if hl.Op == "admin-reexec" {
+		return waitReexec(r.Message)
+	}
 	if hl.Op == "admin-setup" {
 		fmt.Print(r.Text)
 		return nil
@@ -160,4 +164,42 @@ func cmdAuditVerify(args []string) error {
 	}
 	fmt.Printf("OK: %d records, sequence and hash chain intact (%s)\n", n, strings.Join(args, ", "))
 	return nil
+}
+
+// waitReexec follows a re-exec until it is done: 0 when the monitor runs the
+// new program, an error (exit status 1) with the reason when it did not.
+func waitReexec(id string) error {
+	if !nameRe.MatchString(id) {
+		// a monitor older than 0.7.5 answers only "requested": it is the
+		// version after the exec that tells
+		id = "unknown"
+	}
+	fmt.Fprintln(os.Stderr, "re-exec of the monitor in progress...")
+	deadline := time.Now().Add(60 * time.Second)
+	last := ""
+	for time.Now().Before(deadline) {
+		time.Sleep(400 * time.Millisecond)
+		fc, r, err := connect(hello{Op: "admin-reexec-status", Name: id}, false)
+		if err != nil {
+			msg := err.Error()
+			switch {
+			case strings.HasPrefix(msg, "re-exec failed"):
+				return errors.New(msg)
+			case strings.Contains(msg, "monitor version "+progVersion):
+				fmt.Printf("monitor re-executed: now %s\n", progVersion)
+				return nil
+			}
+			last = msg // the monitor is busy with the exec, or still the old one
+			continue
+		}
+		fc.c.Close()
+		if f := strings.Fields(r.Message); len(f) == 2 && f[0] == "ok" {
+			fmt.Printf("monitor re-executed: now %s\n", f[1])
+			return nil
+		}
+	}
+	if last != "" {
+		return fmt.Errorf("the re-exec did not finish within 60 seconds (%s): see \"sudo ptscry check\" and the audit log", last)
+	}
+	return errors.New("the re-exec did not finish within 60 seconds: see \"sudo ptscry check\" and the audit log")
 }

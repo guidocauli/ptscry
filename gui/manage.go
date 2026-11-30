@@ -324,7 +324,7 @@ func (g *gui) openManageDialog() {
 	for _, p := range g.set.Profiles {
 		d.modes[p.Name] = p.Mode
 		switch p.Mode {
-		case "standalone", "local":
+		case "local": // not "senza server": there is nothing to manage there
 			l, det := builtinLabel(p)
 			items = append(items, comboItem{Label: l, Detail: "questo computer · " + det, Value: p.Name})
 		case "remote":

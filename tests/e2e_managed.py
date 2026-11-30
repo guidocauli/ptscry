@@ -538,8 +538,8 @@ print(denied, ok)
     pid0, old_host = mon.pid, host_pids("pt_alice")
     shutil.copy(SRC, BIN + ".new"); os.chmod(BIN + ".new", 0o755); os.replace(BIN + ".new", BIN)   # as an upgrade would
     r = sh(BIN, "admin", "reexec", env=ENV)
-    check(r.returncode == 0, "admin reexec accepted " + r.stderr)
-    time.sleep(3.5)
+    check(r.returncode == 0 and "monitor re-executed" in r.stdout, "admin reexec: exit 0 once the monitor runs the new program " + r.stderr)
+    time.sleep(1.0)
     check(mon.poll() is None and open(f"/proc/{pid0}/cmdline", "rb").read().startswith(BIN.encode()), "re-exec: same process, new program")
     check(host_pids("pt_alice") == old_host, "re-exec: the user's host was not touched")
     check(has_event("monitor_reexec") and has_event("monitor_resumed") and has_event("monitor_start", resumed=True), "re-exec: audited")
@@ -577,10 +577,16 @@ print(denied, ok)
     # a broken new program must not replace a working monitor
     open(BIN + ".bad", "w").write("#!/bin/sh\nexit 1\n"); os.chmod(BIN + ".bad", 0o755); os.replace(BIN + ".bad", BIN)
     r = sh(SRC, "admin", "reexec", env=ENV)
+    check(r.returncode != 0 and "does not run" in r.stderr, "admin reexec: a refused re-exec exits non-zero with the reason " + r.stderr.strip())
     time.sleep(1.5)
     check(has_event("monitor_reexec_failed"), "re-exec: a program that does not run is refused (audited)")
     check(mon.poll() is None and subprocess.run(["setpriv", "--reuid=pt_alice", "--regid=pt_alice", "--init-groups", SRC, "list"], env=ENV, capture_output=True).returncode == 0, "re-exec: the monitor carries on after a refused re-exec")
     shutil.copy(SRC, BIN + ".new"); os.chmod(BIN + ".new", 0o755); os.replace(BIN + ".new", BIN)
+    # an administrator (admin_group, no sudo) may re-exec it too; a user may not, and is told why
+    r = as_user("pt_bob", ["admin", "reexec"], timeout=90)
+    check(r.returncode == 0 and "monitor re-executed" in r.stdout, "admin reexec by admin_group: exit 0 " + r.stderr.strip())
+    r = as_user("pt_alice", ["admin", "reexec"])
+    check(r.returncode != 0 and "not an administrator" in r.stderr, "admin reexec by a user: refused with the reason " + r.stderr.strip())
     as_user("pt_alice", ["stop"]); time.sleep(3)
 
     # detached jobs keep their result
