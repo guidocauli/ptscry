@@ -72,7 +72,10 @@ try:
     ls = run(["list"]).stdout
     check(ls.count("\n") >= 5, "the sessions of the panes go on")
     start("ptscry attach -l e2elay")
-    check(wait_for("/4"), "attach -l opens the layout again (4 panes)")
+    ok4 = wait_for("/4", 20)  # four sessions to open: slow when the machine is busy
+    if not ok4:
+        print("DEBUG screen:\n" + screen() + "\nDEBUG err:\n" + open(f"{TMP}/err").read()[-800:])
+    check(ok4, "attach -l opens the layout again (4 panes)")
     check(wait_for("SYNC-9"), "…with what the sessions printed")
     # the cursor: what the program of the focused pane asks (DECSCUSR) reaches the real terminal
     tm("pipe-pane", "-o", "-t", "t", f"cat > {TMP}/raw")
