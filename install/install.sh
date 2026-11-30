@@ -175,6 +175,12 @@ Keywords=terminal;terminale;tmux;panes;pannelli;session;sessione;multiplexer;
 DESK
     chmod 0644 "$SHARE/applications/ptscry-tui.desktop"
   fi
+  # an old copy of ptscry next to the launcher (an earlier install, or by hand)
+  # would come first in the PATH with its old version: make it this one
+  if [ -f "$BIN/ptscry" ] && [ ! -L "$BIN/ptscry" ] && [ "$(version_of "$BIN/ptscry")" != "$(version_of "$LIB/ptscry")" ]; then
+    say "replacing the old $BIN/ptscry ($(version_of "$BIN/ptscry")) with a link to this version"
+    ln -sf "$LIB/ptscry" "$BIN/ptscry"
+  fi
   refresh_caches
   say "done: run ptscry-gui, or find it in the applications menu"
   case ":$PATH:" in *":$BIN:"*) ;; *) say "note: $BIN is not in your PATH (the menu entry works anyway)" ;; esac
@@ -183,6 +189,7 @@ DESK
 linux_uninstall() {
   linux_dirs
   say "removing ($MODE) from $BASE"
+  if [ -L "$BIN/ptscry" ] && [ "$(readlink "$BIN/ptscry")" = "$LIB/ptscry" ]; then rm -f "$BIN/ptscry"; fi
   rm -f "$BIN/ptscry-gui" "$SHARE/applications/ptscry-gui.desktop" "$SHARE/applications/ptscry-tui.desktop"
   [ -L "$BIN/ptscry-tui" ] && rm -f "$BIN/ptscry-tui" "$SHARE/icons/hicolor/scalable/apps/ptscry-gui.svg"
   local s
@@ -274,6 +281,18 @@ server_install() {
     say "server installed (not enabled): ptscry setup, then systemctl enable --now ptscry-monitor && ptscry check (man ptscry)"
   else
     say "server updated (the monitor is not running: systemctl start ptscry-monitor)"
+  fi
+}
+
+# path_note: the ptscry found first in the PATH, if it is not this version.
+path_note() {
+  local p v cli
+  cli=$(find_file ptscry) || return 0
+  p=$(command -v ptscry 2>/dev/null || true)
+  [ -n "$p" ] || return 0
+  v=$(version_of "$p")
+  if [ "$v" != "$(version_of "$cli")" ]; then
+    say "note: \"ptscry\" in your PATH is $p (${v:-?}), not this version: remove that copy, or put the right one first"
   fi
 }
 
@@ -373,7 +392,7 @@ if [ "$SERVER" = only ]; then
   exit $?
 fi
 case "$OS" in
-  Linux)  if [ $UNINST = 1 ]; then linux_uninstall; else linux_install; server_step; fi ;;
+  Linux)  if [ $UNINST = 1 ]; then linux_uninstall; else linux_install; server_step; path_note; fi ;;
   Darwin) if [ $UNINST = 1 ]; then mac_uninstall; else mac_install; fi ;;
   *) fail "unsupported system: $OS (on Windows use install.bat)" ;;
 esac

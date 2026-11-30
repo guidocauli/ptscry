@@ -71,6 +71,16 @@ func orStr(a, b string) string {
 	return b
 }
 
+// badErr is bad, except that a file only root may read is not a fault when
+// the check runs as a user: it says to run it with sudo.
+func (d *doctor) badErr(code, prefix string, err error) {
+	if os.Getuid() != 0 && errors.Is(err, os.ErrPermission) {
+		d.info(prefix + "readable only by root, not checked (sudo ptscry check)")
+		return
+	}
+	d.bad(code, prefix+err.Error())
+}
+
 func (d *doctor) info(msg string) { fmt.Printf("INFO            %s\n", msg) }
 
 // defaultCheckUser is who `ptscry check` looks at without -u: the invoking
@@ -132,11 +142,11 @@ func cmdCheck(args []string) error {
 	// configuration
 	cf, err := parseConfigFile(*cpath)
 	if err != nil {
-		d.bad("A.8.9", "configuration: "+err.Error())
+		d.badErr("A.8.9", "configuration: ", err)
 		return summarize(d)
 	}
 	if err := checkTrusted(*cpath, false); err != nil {
-		d.bad("A.8.9", "configuration: "+err.Error())
+		d.badErr("A.8.9", "configuration: ", err)
 	} else {
 		d.ok("A.8.9", "configuration file is root-owned and not writable by others")
 	}
@@ -152,7 +162,7 @@ func cmdCheck(args []string) error {
 			// a user's copy, and the monitor's program cannot be seen from here
 			d.info("this ptscry (" + exe + ") is a user's copy, used as a client; the monitor's program is checked by root: sudo ptscry check")
 		} else if err := checkTrusted(mexe, true); err != nil {
-			d.bad("A.8.9", "monitor program: "+err.Error())
+			d.badErr("A.8.9", "monitor program: ", err)
 		} else {
 			d.ok("A.8.9", "monitor program "+mexe+" is root-owned and not writable by others"+how)
 		}
@@ -499,7 +509,7 @@ func checkFrontend(d *doctor, g config) {
 		return
 	}
 	if in, _, err := buildFeInit(g); err != nil {
-		d.bad("A.8.20", "front-end: "+err.Error())
+		d.badErr("A.8.20", "front-end: ", err)
 	} else {
 		d.ok("A.8.20", fmt.Sprintf("front-end settings valid (%d CA key(s), plain keys %v)", len(in.CAKeys), in.KeysEnabled))
 	}
@@ -581,7 +591,7 @@ func checkStandalone(d *doctor) error {
 	me := uint32(uid)
 	if exe, err := os.Executable(); err == nil {
 		if err := checkTrustedBy(exe, true, 0, me); err != nil {
-			d.bad("A.8.9", "binary: "+err.Error())
+			d.badErr("A.8.9", "binary: ", err)
 		} else {
 			d.ok("A.8.9", "binary "+exe+" is owned by root or by you, and not writable by others")
 		}
@@ -595,7 +605,7 @@ func checkStandalone(d *doctor) error {
 	if _, err := os.Stat(cpath); err != nil {
 		d.info("configuration " + cpath + " not found: the defaults apply")
 	} else if err := checkTrustedBy(cpath, true, 0, me); err != nil {
-		d.bad("A.8.9", "configuration: "+err.Error())
+		d.badErr("A.8.9", "configuration: ", err)
 	} else {
 		d.ok("A.8.9", "configuration "+cpath+" is owned by root or by you, and not writable by others")
 	}
