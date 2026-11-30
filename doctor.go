@@ -237,6 +237,9 @@ func cmdCheck(args []string) error {
 				if miss := pamMissingIncludes(path); len(miss) > 0 {
 					d.bad("A.8.5", path+" includes "+strings.Join(miss, ", ")+", missing on this system: every session would be denied; "+pamFixHint)
 				}
+				if pamSetcredDenied(path) {
+					d.bad("A.8.5", path+" has no auth lines and the \"other\" PAM service denies: every session fails with \"Failure setting user credentials\"; "+pamFixHint)
+				}
 				if err := checkTrusted(path, true); err != nil {
 					d.warnf("A.8.9", "PAM service file: "+err.Error())
 				} else {

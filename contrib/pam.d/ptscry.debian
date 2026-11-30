@@ -9,6 +9,10 @@
 # Il file deve essere di root e non scrivibile da altri (il monitor lo verifica all'avvio).
 
 # --- account: decide se la sessione e' ammessa ----------------------------------------
+# auth: only for pam_setcred, never to authenticate (pam_env alone cannot authenticate
+# anybody). Without it PAM takes the "other" service, which on many systems is pam_deny.
+auth       required     pam_env.so
+
 account    required     pam_nologin.so
 account    include      common-account
 # FreeIPA: la regola HBAC deve consentire il servizio "ptscry" (ipa hbacsvc-add ptscry).

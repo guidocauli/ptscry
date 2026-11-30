@@ -325,7 +325,13 @@ func (mh *mhost) onSpawn(p []byte) {
 		drop()
 		mh.m.audit.log("launch_failed", fields{"uid": mh.uid, "user": mh.user, "session": rq.Session,
 			"stage": stage, "error": err.Error(), "pam_service": spec.Service})
-		public := "cannot set up the session"
+		// the user sees which step failed (no system detail beyond PAM's own
+		// message); the whole story is in the audit (launch_failed)
+		why := err.Error()
+		if !strings.HasPrefix(why, stage+":") {
+			why = stage + ": " + why
+		}
+		public := "cannot set up the session (" + clip(why, 160) + "); details: launch_failed in the audit log, sudo ptscry check"
 		if stage == "account" {
 			public = "session refused by the system access policy (PAM)"
 		}

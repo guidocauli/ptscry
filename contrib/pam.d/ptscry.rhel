@@ -3,6 +3,10 @@
 # /etc/pam.d/ptscry   (RHEL / AlmaLinux / Rocky)   -- selezionato da pam_service = ptscry
 # Vedi contrib/pam.d/ptscry.debian per i commenti.
 
+# auth: only for pam_setcred, never to authenticate (pam_env alone cannot authenticate
+# anybody). Without it PAM takes the "other" service, which on many systems is pam_deny.
+auth       required     pam_env.so
+
 account    required     pam_nologin.so
 account    include      system-auth
 #account   required     pam_access.so

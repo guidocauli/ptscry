@@ -895,7 +895,9 @@ creati in IPA restano: si tolgono con `ipa group-del`. Le impostazioni degli ute
 
 ### 8.1 Passando alla 0.3.0 (sessioni PAM)
 `make install`, `install.sh` e i pacchetti creano `/etc/pam.d/ptscry` con `contrib/pam.d/ptscry-pam.sh`, che lo scrive per la
-distribuzione: lo stack `account` comune (`common-account` su Debian, Ubuntu, openSUSE; `system-auth` su Fedora, RHEL,
+distribuzione: una riga `auth required pam_env.so` (serve solo a `pam_setcred`, che ptscry chiama: senza righe `auth`
+PAM userebbe il servizio `other`, che su Arch, Fedora, RHEL e' `pam_deny`, e ogni sessione fallirebbe con "Failure
+setting user credentials"; `pam_env` da solo non autentica nessuno), lo stack `account` comune (`common-account` su Debian, Ubuntu, openSUSE; `system-auth` su Fedora, RHEL,
 Alma, Rocky, Arch, Gentoo, Void; `base-account` su Alpine) e solo i moduli installati. Un file esistente non si tocca,
 a meno che includa un servizio che non esiste (allora lo riscrive e tiene il vecchio come `ptscry.bak`). Il monitor
 rifiuta di partire con un file che include un servizio mancante (PAM negherebbe ogni sessione) e `ptscry check` lo

@@ -327,6 +327,10 @@ func checkPAMService(svc string) error {
 		if miss := pamMissingIncludes(p); len(miss) > 0 {
 			return fmt.Errorf("%s includes %s, missing on this system: %s", p, strings.Join(miss, ", "), pamFixHint)
 		}
+		if pamSetcredDenied(p) {
+			return fmt.Errorf("%s has no auth lines and the \"other\" PAM service denies: every session would fail with "+
+				"\"Failure setting user credentials\" (pam_setcred); %s", p, pamFixHint)
+		}
 		return nil
 	}
 	return fmt.Errorf("PAM service file /etc/pam.d/%s not found: %s, or set pam_service = off", svc, pamFixHint)
@@ -345,6 +349,46 @@ func pamServicePath(svc string) string {
 		}
 	}
 	return ""
+}
+
+// pamSetcredDenied: the file has no auth stack, so pam_setcred (which the
+// launcher calls) falls back to the "other" service, and that one denies
+// (pam_deny on Arch, Fedora, RHEL; or no "other" at all).
+func pamSetcredDenied(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		f := strings.Fields(l)
+		if len(f) >= 1 && (f[0] == "auth" || f[0] == "-auth") {
+			return false
+		}
+		if len(f) >= 2 && f[0] == "@include" && (f[1] == "common-auth" || f[1] == "system-auth") {
+			return false
+		}
+	}
+	other := pamServicePath("other")
+	if other == "" {
+		return true // PAM's own default denies
+	}
+	ob, err := os.ReadFile(other)
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(ob), "\n") {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		f := strings.Fields(l)
+		if len(f) >= 3 && strings.TrimPrefix(f[0], "-") == "auth" && strings.Contains(strings.Join(f[2:], " "), "pam_deny") {
+			return true
+		}
+	}
+	return false
 }
 
 // pamMissingIncludes lists the services a PAM file includes (include,

@@ -44,6 +44,15 @@ generate() {
   echo "# stacks run, for every new session. The file must belong to root and be writable only by it."
   echo "# FreeIPA: the HBAC rules must allow the service \"ptscry\" (ipa hbacsvc-add ptscry)."
   echo
+  echo "# auth: never used to authenticate (pam_env alone cannot authenticate anybody: every"
+  echo "# pam_authenticate fails), it is here for pam_setcred, which ptscry calls: without any"
+  echo "# auth line PAM takes the \"other\" service, that on Arch, Fedora, RHEL is pam_deny."
+  if have_module pam_env.so; then
+    echo "auth       required     pam_env.so"
+  else
+    echo "auth       required     pam_unix.so"
+  fi
+  echo
   echo "# account: may this user open a session now?"
   have_module pam_nologin.so && echo "account    required     pam_nologin.so"
   if [ -n "$acct" ]; then
@@ -62,8 +71,23 @@ generate() {
   echo "#session   optional     pam_mkhomedir.so umask=0077"
 }
 
+# other_denies: the "other" service refuses (pam_deny in its auth stack, or no
+# "other" at all): a service without auth lines falls back to it for pam_setcred
+other_denies() {
+  for d in $pamdirs; do
+    if [ -e "$d/other" ]; then
+      sed -e 's/#.*//' "$d/other" | grep -Eq '^[[:space:]]*-?auth[[:space:]].*pam_deny\.so' && return 0
+      return 1
+    fi
+  done
+  return 0
+}
+
 # problems FILE: what in FILE cannot work here (one line each)
 problems() {
+  if ! sed -e 's/#.*//' "$1" | grep -Eq '^[[:space:]]*(-?auth[[:space:]]|@include[[:space:]]+(common-auth|system-auth))' && other_denies; then
+    echo "has no auth lines: pam_setcred falls back to the \"other\" service, which denies (\"Failure setting user credentials\")"
+  fi
   sed -e 's/#.*//' "$1" | while read -r typ rest; do
     [ -n "$typ" ] || continue
     case "$typ" in
