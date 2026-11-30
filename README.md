@@ -1,7 +1,50 @@
 # ptscry - Guido Cauli <guido.cauli@gmail.com>
 
-Sessioni PTY persistenti e **auditate**: detach, reattach, replay dell'output, registrazione e
-audit a prova di manomissione. Nome: **pt**(y) + **scry** (divinare, osservare a distanza).
+Sessioni PTY persistenti e **auditate**: detach, reattach, replay dell'output, registrazione delle sessioni e
+registro di audit con manomissioni **rilevabili**. Nome: **pt**(y) + **scry** (divinare, osservare a distanza).
+
+## ptscry e le norme ISO/IEC 27000: che cosa fa e che cosa non fa
+
+**1. Natura e limiti di questa nota.**
+- **ptscry non è "certificato" né "conforme" a ISO/IEC 27001, e nessun software può esserlo.**
+  - La norma ISO/IEC 27001:2022 stabilisce i requisiti di un *sistema di gestione* della sicurezza delle informazioni (ISMS).
+  - La certificazione la rilascia un organismo di certificazione a un'organizzazione, per il campo di applicazione del suo ISMS.
+- ptscry è una **misura tecnica**. Un'organizzazione può sceglierla, nella propria valutazione e nel proprio trattamento del rischio (punti 6.1.2 e 6.1.3 della norma), per attuare *in parte* alcuni controlli dell'Appendice A.
+  - L'Appendice A conta 93 controlli in quattro temi.
+  - La scelta, la sua giustificazione e i limiti accettati vanno nella Dichiarazione di Applicabilità (SoA).
+  - Le indicazioni di attuazione dei controlli sono in ISO/IEC 27002:2022.
+- Le affermazioni che seguono riguardano la versione indicata sopra. Sono state verificate sul codice sorgente e, dove indicato, da test automatici che chiunque può rieseguire (`tests/`, `make test`, `make e2e`). I controlli sono citati con numero e titolo dell'edizione 2022.
+- Questa nota **non è un parere legale** e non sostituisce la valutazione del responsabile della sicurezza, del DPO o di un consulente.
+
+**2. Che cosa fa, controllo per controllo** (dettagli tecnici in [docs/ISO27001.md](docs/ISO27001.md)).
+
+| Controllo (Appendice A, 2022) | Che cosa fa ptscry | Fin dove arriva |
+|---|---|---|
+| **5.15** Controllo degli accessi; **5.18** Diritti di accesso | Ammette solo i membri di `access_group` non esclusi (`enabled = no`). L'identità del chiamante la dà il kernel (`SO_PEERCRED`), non il client. La policy si riapplica alle sessioni in corso a ogni ricarica e almeno una volta al minuto: chi perde il diritto vede chiuse le sessioni (`policy_revoked`). | Non impedisce gli accessi al sistema che non passano da ptscry. Per imporlo servono la modalità bastion (`ForceCommand ptscry login`) e la chiusura degli altri accessi. Le sessioni personali (senza server) non passano dal monitor. |
+| **8.2** Diritti di accesso privilegiati | Solo il monitor gira come root; host e shell girano con l'uid dell'utente. Ci sono due livelli di amministrazione: root e `admin_root_groups`; `admin_group` con limiti (niente account di sistema né root, niente nomina di amministratori). Ogni operazione è registrata. | Non limita ciò che l'utente fa *dentro* la propria sessione (compreso `sudo`). Con `admin_setup = keys`, `admin_group` può assegnare chiavi del front-end ed entrare come altri utenti non di sistema: va scelto con la fiducia che si dà a `sudo` ([docs/REDTEAM.md](docs/REDTEAM.md), R3). |
+| **8.5** Autenticazione sicura | Dietro OpenSSH autentica sshd: in `contrib/` ci sono profili con certificati a breve durata, FIDO2 `verify-required` e TOTP. `ptscry check -u` verifica la configurazione *effettiva*. Con il front-end integrato si accettano solo chiavi ed25519 o FIDO2 (con presenza e verifica dell'utente) e certificati. Il TOTP lo verifica il monitor: codice monouso, blocco di 15 minuti dopo 5 errori. | Se sshd accetta la sola password ptscry non lo impedisce (`check` lo segnala come CRIT). La configurazione d'esempio del front-end parte con la sola chiave: FIDO2, TOTP e CA vanno attivati (`check` li segnala). Blocchi e anti-replay del TOTP sono in memoria e si azzerano al riavvio. |
+| **8.15** Registrazione (logging) | Il registro lo scrive solo il monitor (root): JSON, un evento per riga, con numero di sequenza, orario UTC e SHA-256 del record precedente. Ogni record è scritto su disco (`fsync`) e copiato su syslog (`authpriv`). L'identità registrata (uid, login uid, sessione di audit) viene dal kernel. Cancellazioni, modifiche e riordini si rilevano con `ptscry audit-verify` (test in `tests/e2e_managed.py`). Se il registro non è scrivibile, il monitor non parte e rifiuta ogni nuova richiesta; alla ripresa scrive gli eventi in sospeso senza buchi nella catena. | **Limite essenziale.** La catena non ha una chiave segreta: chi ottiene root sul computer può riscrivere file e catena in modo coerente. L'alterazione si dimostra solo confrontando con una **copia conservata fuori dal computer**, sotto un controllo diverso (syslog remoto, SIEM a conservazione non modificabile). Le sessioni già aperte continuano durante un errore di scrittura; gli eventi in eccesso sulla coda sono persi, ma la perdita è registrata (`audit_events_lost`). |
+| **8.16** Attività di monitoraggio | Eventi strutturati pronti per un SIEM: accessi negati, limiti, sessioni, amministrazione, tentativi falliti sul front-end, revoche. Configurazioni per Wazuh ed Elastic in [docs/SIEM.md](docs/SIEM.md). | Correlazione, soglie e allarmi sono compito del SIEM e delle procedure dell'organizzazione. |
+| **5.28** Raccolta di evidenze; **5.33** Protezione delle registrazioni | Registrazioni delle sessioni in formato asciicast (`record = output` o `all`), scritte dal monitor: root, 0600, in una directory 0700. Se la registrazione richiesta non si apre, la sessione non parte. La rotazione del registro non spezza la catena. La configurazione predefinita (`contrib/`) conserva il registro 104 settimane e le registrazioni 365 giorni. | L'idoneità come prova dipende dalla catena di custodia e dalle procedure dell'organizzazione, non dal solo software. Registro e registrazioni **non sono cifrati** a riposo. |
+| **5.34** Privacy e protezione dei dati personali | La registrazione è disattivata per impostazione predefinita (`record = off`). `record = all` registra anche la tastiera, e quindi può contenere password: il file di configurazione lo dice. | Registro e registrazioni sono dati personali: base giuridica, informativa e tempi di conservazione spettano al titolare (§ 4). |
+| **8.6** Gestione della capacità; **8.9** Gestione della configurazione | Limiti per utente e globali, durata massima, inattività, rate limit, tetto alle registrazioni. Il monitor rifiuta programma e configurazione scrivibili da altri che root; una configurazione errata è rifiutata alla ricarica. | Non limita CPU e memoria dei processi dell'utente: per quello servono `pam_limits` e i cgroup del sistema. |
+| **8.17** Sincronizzazione degli orologi | Gli orari sono in UTC; `ptscry check` verifica che l'orologio sia sincronizzato (NTP). | La sincronizzazione la fa il sistema, non ptscry. |
+| **8.20** Sicurezza delle reti | Il monitor non apre porte di rete. Il front-end, se attivato, è un processo separato e senza privilegi, confinato da seccomp (solo x86-64), con limiti di frequenza e senza inoltri di porte, X11 o agent. | Con il front-end attivo c'è una porta TCP esposta: firewall e segmentazione restano necessari. |
+
+**3. Che cosa ptscry non fa.**
+- Non sostituisce le misure organizzative: politica degli accessi, revisione periodica dei diritti, conservazione e riesame dei registri, gestione degli incidenti.
+- Non conserva da sé copie fuori dal computer.
+- Non controlla le attività svolte fuori dalle proprie sessioni.
+- I rischi residui sono documentati in [docs/REDTEAM.md](docs/REDTEAM.md) (cap. 5) e in [docs/ISO27001.md](docs/ISO27001.md) (cap. 5).
+
+**4. Ordinamento italiano: punti da verificare con il DPO e con un consulente del lavoro.**
+- **Amministratori di sistema.** Il provvedimento generale del Garante del 27 novembre 2008 (modificato il 25 giugno 2009) chiede la registrazione degli accessi logici degli amministratori di sistema.
+  - Le registrazioni devono essere complete e inalterabili, con integrità verificabile, riferimenti temporali e descrizione dell'evento, e vanno conservate almeno sei mesi.
+  - Resta applicabile in quanto compatibile con il GDPR (art. 22, c. 4, D.Lgs. 101/2018).
+  - ptscry registra con data, ora e descrizione gli accessi e le sessioni che passano da esso. Gli accessi che non passano da ptscry non li registra.
+  - L'inalterabilità, anche nei confronti di root, richiede la copia esterna indicata al § 2 (controllo 8.15).
+- **Lavoratori.** Registrare le sessioni di lavoratori dipendenti può costituire controllo a distanza dell'attività (art. 4 della L. 300/1970). In tal caso possono servire un accordo sindacale o l'autorizzazione dell'Ispettorato.
+  - Servono comunque un'informativa adeguata (art. 4, c. 3, L. 300/1970; artt. 13 e 14 GDPR) e, se ne ricorrono i presupposti, una valutazione d'impatto (art. 35 GDPR).
 
 Versione 0.7.5 (GUI 0.9.3): server solo di sistema, client e sessioni personali per l'utente; `install.sh` con procedura guidata e disinstallazione del server (`--uninstall-server`); Gestione ptscry piu' semplice e anche per i server remoti; `admin reexec` con esito. Dalla 0.7.4: al Server locale si assegnano porta e chiave privata, e dall'elenco delle chiavi si da' una chiave a qualunque server. Dalla 0.7.3: analisi red team con correzioni (`docs/REDTEAM.md`), `admin_root_groups`, pacchetti raccolti per sistema con una directory per architettura e GUI anche per Linux arm64. Dalla 0.7.2: la finestra della GUI come quella di RexDesk (barra dei server con gruppi, Preferiti e sessioni, import da RexDesk e ~/.ssh/config, Benvenuto, pannello Attività, impostazioni a schede) e Gestione ptscry riorganizzata. Dalla 0.7.1: cursore dei terminali come lo chiede il programma, Niri. Dalla 0.7.0: comandi stile tmux/zellij (`rename`, `notify`, `send-keys`, layout salvati sul server, tasti `Ctrl-B s ( ) L c $ f m w`), pannelli nella GUI 0.8.0 e su terminale con **ptscry-tui**. Modalita' di produzione con **monitor root + host per utente**, dietro OpenSSH oppure con il **front-end SSH integrato** (processo non privilegiato confinato da seccomp, FIDO2 + certificati a breve durata + TOTP, `docs/MANUALE.md` 3.5). Le shell
 nascono da un **launcher root con sessione PAM** (`pam_loginuid`, `pam_limits`, HBAC FreeIPA sul servizio `ptscry`).
@@ -21,8 +64,8 @@ Analisi red team (attacchi eseguiti, problemi corretti, rischi residui): [docs/R
   TOTP via PAM, FreeIPA/HBAC): configurazioni pronte in `contrib/sshd_config.d`, verifica con
   `ptscry check`. ptscry non reimplementa l'autenticazione.
 - **Audit** scritto solo dal monitor (root): JSON con numero di sequenza e hash del record
-  precedente, `ptscry audit-verify`, copia su syslog per l'inoltro fuori host. Se l'audit non e'
-  scrivibile il monitor non opera.
+  precedente, `ptscry audit-verify`, copia su syslog per l'inoltro fuori host (indispensabile: senza copia esterna
+  chi diventa root puo' riscrivere il file). Se l'audit non e' scrivibile il monitor rifiuta le nuove richieste.
 - **Registrazioni** asciicast v2 scritte dal monitor (root:root 0600), mai dall'utente.
 - Modalita' **bastion**: `ForceCommand ptscry login` confina un gruppo dentro ptscry.
 
