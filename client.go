@@ -123,7 +123,18 @@ func request(fc *framed, hl hello) (okReply, error) {
 	case msgOK:
 		return r, json.Unmarshal(p, &r)
 	case msgErr:
-		return r, errors.New(string(p))
+		msg := string(p)
+		if strings.HasPrefix(msg, "unknown operation ") {
+			// the client is newer than the monitor that is running (a package
+			// upgrade never restarts it: that would end every session)
+			if standalone() {
+				msg += " (your ptscry host is older than this client " + progVersion + ": \"ptscry stop\" ends it with its sessions, the next command starts the new one)"
+			} else {
+				msg += " (the running ptscry server is older than this client " + progVersion +
+					": replace it keeping the sessions with \"sudo ptscry admin reexec\", or restart ptscry-monitor)"
+			}
+		}
+		return r, errors.New(msg)
 	}
 	return r, fmt.Errorf("unexpected reply type %d", t)
 }
