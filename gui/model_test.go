@@ -219,31 +219,46 @@ func TestManageHelpers(t *testing.T) {
 	if got := cleanOutput("\x1b[0mciao\x1b[1;32m ok\x1b[0m\r\nx\x00y"); got != "ciao ok\nxy" {
 		t.Errorf("cleanOutput = %q", got)
 	}
-	var list, admin, svc, host int
 	for _, a := range mgActions {
-		if a.avail("remote", false) {
-			list++
-			if a.cap != capAll {
-				t.Errorf("%q must not be available on a remote server", a.label)
-			}
+		if a.avail("remote") && a.cap != capAll {
+			t.Errorf("%q must not be available on a remote server", a.label)
 		}
-		if a.avail("standalone", false) && a.cap == capAdmin {
+		if a.avail("standalone") && a.cap == capAdmin {
 			t.Errorf("%q must not be available without the monitor", a.label)
 		}
-		if a.avail("local", false) && a.cap == capAdmin {
-			admin++
-		}
-		if a.avail("standalone", false) && a.cap == capStandby {
-			host++
-		}
-		_ = svc
-	}
-	if list == 0 || admin == 0 || host == 0 {
-		t.Errorf("actions: remote %d admin %d host %d", list, admin, host)
-	}
-	for _, a := range mgActions {
-		if a.special == "" && a.args == nil {
+		if a.special == "" && len(a.args) == 0 {
 			t.Errorf("%q has no command", a.label)
+		}
+	}
+	// what the monitor prints, read back
+	about, users := parseUsers("access_group ptscry (local), admin_group ptscry-admins; root allowed: false\n\n" +
+		"USER                 UID     ADMIN  KEYS  NOTE\n" +
+		"guido                1000    yes    2     \n" +
+		"mario                1001    no     -     account not found\n")
+	if !strings.Contains(about, "amministratori ptscry-admins") || len(users) != 2 || !users[0].Admin || users[0].Keys != 2 ||
+		users[1].Admin || users[1].Keys != 0 || users[1].Note != "account not found" {
+		t.Errorf("parseUsers = %q %+v", about, users)
+	}
+	keys := parseKeys("guido:\n   1  ssh-ed25519  SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ  guido@pc\n" +
+		"   2  ecdsa-sha2-nistp256  SHA256:0123456789012345678901234567890123456789012\n")
+	if len(keys) != 2 || keys[0].N != 1 || keys[0].Comment != "guido@pc" || keys[1].Type != "ecdsa-sha2-nistp256" || keys[1].Comment != "" {
+		t.Errorf("parseKeys = %+v", keys)
+	}
+	all := parseAllSessions("USER   NAME   PID   ATTACHED  CREATED              COMMAND\n" +
+		"guido  main   4242  1         2026-11-30 10:00:00  bash -l\n" +
+		"mario  job1   4343  0         2026-11-30 11:00:00  \n")
+	if len(all) != 2 || all[0].User != "guido" || all[0].Cmd != "bash -l" || all[1].Name != "job1" || all[1].Created != "2026-11-30 11:00:00" {
+		t.Errorf("parseAllSessions = %+v", all)
+	}
+	for _, c := range []struct {
+		f  func(string) error
+		in string
+		ok bool
+	}{{checkName, "lavoro", true}, {checkName, "-x", false}, {checkName, "a b", false},
+		{checkCmd, " ", false}, {checkCmd, "make", true},
+		{checkPubKey, "ssh-ed25519 AAAAC3Nza guido@pc", true}, {checkPubKey, "ciao", false}} {
+		if (c.f(c.in) == nil) != c.ok {
+			t.Errorf("check %q: want ok=%v", c.in, c.ok)
 		}
 	}
 }
@@ -417,10 +432,10 @@ func TestManagePages(t *testing.T) {
 			t.Errorf("%q: page %q section %q about %q", a.label, a.page, a.section, a.about)
 		}
 	}
-	if !pageAvail("sess", "remote") || !pageAvail("host", "remote") || pageAvail("admin", "remote") || pageAvail("svc", "remote") {
+	if !pageAvail("sess", "remote") || !pageAvail("sys", "remote") || pageAvail("users", "remote") || pageAvail("keys", "remote") {
 		t.Error("pages of a remote server")
 	}
-	if pageAvail("admin", "standalone") || !pageAvail("host", "standalone") {
-		t.Error("pages without server")
+	if pageAvail("users", "standalone") || !pageAvail("sys", "standalone") || !pageAvail("users", "local") || !pageAvail("keys", "local") {
+		t.Error("pages without server / with the monitor")
 	}
 }

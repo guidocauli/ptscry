@@ -106,12 +106,18 @@ Per il computer in uso con server ptscry installato scegli invece il profilo **l
 
 ## 7. Gestire ptscry senza aprire un terminale
 
-**File → Gestione ptscry** (o tasto destro su un server → **Gestione ptscry…**) esegue dalla finestra i comandi di `ptscry`.
-Scegli in **Dove** il server o questo computer, poi la scheda: **Sessioni e job** (clic su una sessione dell'elenco, poi
-Stato, Congela, Termina...; sotto, crea una sessione o lancia un job), **Host** (avvio, configurazione, verifica, arresto),
-**Amministrazione** e **Servizio** (solo sul server locale, con i privilegi giusti). Ogni azione ha accanto la spiegazione;
-quelle rosse fermano o cancellano qualcosa e chiedono conferma. Il risultato resta in basso, da copiare. Dettagli in GUI.md
-("Gestione ptscry").
+**File → Gestione ptscry** (o tasto destro su un server → **Gestione ptscry…**). Scegli in alto il server, poi la scheda:
+
+- **Sessioni**: l'elenco delle sessioni; sulla riga Stato, Risultato, Congela, Termina; sopra + Nuova sessione ed Esegui
+  un job. Sul server locale, *Di tutti* mostra le sessioni di ogni utente (per gli amministratori).
+- **Utenti** (server locale): chi usa ptscry; sulla riga Chiavi, Rendi/Togli admin, TOTP, Verifica, Togli; sopra
+  + Aggiungi utente.
+- **Chiavi** (server locale): scegli l'utente, poi + Da file .pub, + Incolla o + Dal suo ~/.ssh/authorized_keys; Rimuovi
+  sulla riga.
+- **Sistema**: verifiche, host, monitor e servizio.
+
+Se qualcosa va storto si apre una finestra con il messaggio; i risultati da leggere (stato, verifiche) si aprono in una
+finestra; il resto è un avviso in basso. Le azioni rosse chiedono conferma. Dettagli in GUI.md ("Gestione ptscry").
 
 ## 8. Chiavi private
 
@@ -121,7 +127,7 @@ con passphrase) e copiata in `~/.config/ptscry/keys` con permessi 0600; l'origin
 Per dare una chiave a un server: nella stessa finestra scegli la chiave, poi in **Usala per** il server (anche il **Server
 locale**) e premi **Assegna**. Oppure modifica il server (F2, o tasto destro → Modifica): il **Server locale** di "Questo
 computer" ha la porta del front-end e la chiave. La chiave pubblica va registrata sul server (`ptscry setup keys add UTENTE -`
-o Gestione ptscry → Amministrazione).
+o Gestione ptscry → Chiavi).
 
 ## 9. Se qualcosa non va
 

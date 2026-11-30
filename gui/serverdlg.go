@@ -536,7 +536,7 @@ func (d *serverDialog) layoutLocal(gtx layout.Context, g *gui, head func(string)
 				layout.Rigid(g.smallButton(&d.manageKeys, "Elenco delle chiavi…", theme.input)),
 			)
 		}),
-		g.row(gtx, small(g, "La chiave pubblica va registrata sul server: ptscry setup keys add "+user+" -  (o Gestione ptscry > Amministrazione). Passphrase e codici TOTP si chiedono alla connessione.")),
+		g.row(gtx, small(g, "La chiave pubblica va registrata sul server: ptscry setup keys add "+user+" -  (o Gestione ptscry > Chiavi). Passphrase e codici TOTP si chiedono alla connessione.")),
 		head("Nell'elenco"),
 		g.row(gtx, labeled(g, "Descrizione (facoltativa)", g.field(&d.desc, "es. il server di questa macchina"))),
 		g.row(gtx, labeled(g, "Colore (sull'elenco e sui tab)", func(gtx layout.Context) layout.Dimensions {

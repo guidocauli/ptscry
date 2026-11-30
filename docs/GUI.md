@@ -322,28 +322,29 @@ delle chiavi gia' importate la scelgono. Una chiave con passphrase la chiede all
 
 ## Gestione ptscry
 
-**File → Gestione ptscry** (o **Gestione ptscry…** nel menu di un server della barra laterale) fa dalla finestra tutto
-quello che fa il comando `ptscry`. In alto **Dove**: un elenco a tendina, con ricerca, di questo computer (sessioni senza
-server, server locale) e dei server ptscry (con gruppo e indirizzo); parte dal server selezionato nella barra laterale o da
-quello del tab. Sotto, quattro schede; quelle che non valgono per il server scelto sono grigie, e la riga sotto le schede
-dice perché.
+**File → Gestione ptscry** (o **Gestione ptscry…** nel menu di un server della barra laterale). In alto, accanto al titolo,
+il server su cui agire (questo computer o un server ptscry; parte da quello selezionato nella barra o da quello del tab);
+sotto, le schede che valgono per quel server (le altre non compaiono). Ogni scheda è una **tabella** con le azioni sulla
+riga e pochi pulsanti sopra; quello che un'azione deve sapere si chiede in un piccolo modulo.
 
-| Scheda | Contenuto | Dove vale |
+| Scheda | Tabella e azioni | Dove vale |
 |---|---|---|
-| Sessioni e job | a sinistra l'**elenco delle sessioni** del server (stato, client collegati, directory; *Aggiorna*), a destra la sessione scelta (clic nell'elenco o nome scritto) con Stato, Risultato del job (`wait`), Congela, Scongela e, a parte in rosso, Termina / scarta; sotto **Crea**: comando, Nuova sessione staccata (`new -d`), Esegui un job (`run -d`) | ovunque |
-| Host | Avvia l'host; Configurazione (`config`), Verifica (`check`), Elenco delle sessioni (`list`); Ferma l'host | Avvia: senza server; Configurazione e Verifica: questo computer; il resto ovunque |
-| Amministrazione | utente, sessione e chiave in alto; Sessioni di tutti, Verifica l'audit, Verifica l'utente (`check -u`); **Utenti di ptscry** (elenco, aggiungi, aggiungi come amministratore, togli) e **Chiavi del front-end SSH** (elenco, importa da un file scelto qui, importa dal suo `~/.ssh/authorized_keys`, rimuovi), con `ptscry admin setup` senza sudo (MANUALE.md, "Senza sudo, per gli amministratori"); Registra il TOTP, Termina una sua sessione, Ferma il suo host; Sostituisci il monitor (`admin reexec`) | server locale, con root, `admin_root_groups` o `admin_group` |
-| Servizio | Stato del servizio; Avvia, Rileggi la config, Riavvia, Ferma (`systemctl ... ptscry-monitor`, senza root con `pkexec`) | server locale, Linux |
+| Sessioni | sessione, stato, cartella; sulla riga **Stato**, **Risultato** (di un job), **Congela/Scongela**, **Termina**. Sopra: **+ Nuova sessione**, **Esegui un job** (nome e comando in un modulo). Sul server locale **Le mie / Di tutti**: tutte le sessioni del computer (utente, sessione, collegati, creata, comando) con **Termina** e **Ferma l'host** dell'utente | ovunque; *Di tutti* con root, `admin_root_groups` o `admin_group` |
+| Utenti | utente, ruolo, numero di chiavi, note; sulla riga **Chiavi** (apre la scheda Chiavi su di lui), **Rendi/Togli admin**, **TOTP** (nuovo segreto), **Verifica** (`check -u`), **Togli**. Sopra: **+ Aggiungi utente** (con "anche amministratore") | server locale |
+| Chiavi | l'utente in alto; #, tipo, impronta, commento; **Rimuovi** sulla riga. Sopra: **+ Da file .pub** (letto qui), **+ Incolla** (una riga di authorized_keys), **+ Dal suo ~/.ssh/authorized_keys** | server locale |
+| Sistema | riquadri: **Controlli** (Verifica l'installazione, Configurazione in uso, Verifica l'audit), **Host** (Avvia, Ferma), **Monitor** (Sostituisci il monitor: `admin reexec`), **Servizio ptscry-monitor** (Stato, Avvia, Rileggi la configurazione, Riavvia, Ferma; senza root con `pkexec`) | ognuno dove ha senso |
 
-**Verifica** (`ptscry check`) per le sessioni senza server controlla un'installazione per un solo utente: binario e
-configurazione possono essere dell'utente (installazione in `~/.local`), purché nessun altro possa modificarli; poi la cartella
-delle sessioni (0700), l'host e il registro di audit (dell'utente, senza la catena di hash del monitor di root).
+Utenti e chiavi passano da `ptscry admin setup` senza sudo (MANUALE.md, "Senza sudo, per gli amministratori").
 
-Nelle schede Host, Amministrazione e Servizio ogni azione è una riga: il pulsante e, accanto, cosa fa. Le azioni che
-fermano o cancellano qualcosa sono rosse, stanno separate e chiedono conferma in una finestra che dice cosa succede e dove.
-Il **Risultato** (in basso, sempre visibile) mostra il comando eseguito e quello che ha scritto; *Copia*, *Pulisci*. Le
-azioni che cambiano le sessioni aggiornano da sole l'elenco e la barra laterale; quelle riuscite o fallite finiscono anche
-nel pannello Attività.
+**Risultati.** Un **errore** apre una finestra con il messaggio del comando (e il comando, da copiare); un'azione che
+produce qualcosa da leggere (Stato, Verifica, Configurazione, TOTP...) apre una finestra con il testo; un'azione riuscita
+è un avviso in basso e finisce nel pannello Attività. Le azioni rosse fermano o cancellano qualcosa e chiedono conferma
+dicendo cosa succede e dove; dopo ogni modifica la tabella e la barra laterale si aggiornano da sole.
+
+**Verifica l'installazione** (`ptscry check`) per le sessioni senza server controlla un'installazione per un solo utente:
+binario e configurazione possono essere dell'utente (installazione in `~/.local`), purché nessun altro possa modificarli;
+poi la cartella delle sessioni (0700), l'host e il registro di audit (dell'utente, senza la catena di hash del monitor di
+root).
 
 ## Prestazioni e componenti modificati
 

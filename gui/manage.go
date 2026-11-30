@@ -1,8 +1,9 @@
 // ptscry-gui - Guido Cauli <guido.cauli@gmail.com>
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// manage.go: "Gestione ptscry": everything ptscry does, from the window: sessions
-// and jobs, the host, the configuration and the checks, the administration of
-// the monitor and the service, on pages; what a profile cannot do is not there.
+// manage.go: "Gestione ptscry", schematic: one page per thing (sessions, users,
+// keys, system), each a table with the actions on its rows and a few buttons
+// above it; what an action needs is asked in a small form. Errors and the
+// output worth reading open in a modal window; a plain success is a notice.
 
 package main
 
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"ptscry/internal/rclient"
@@ -45,8 +48,13 @@ var nameRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,63}$`) // not "-
 // localOnly are the commands that exist only on this computer (not over SSH).
 var localOnly = map[string]bool{"config": true, "check": true, "doctor": true, "admin": true, "audit-verify": true, "totp-init": true, "host": true}
 
-// exec runs a ptscry command for the profile and returns what it printed.
+// execCmd runs a ptscry command for the profile and returns what it printed.
 func (h *hub) execCmd(args []string, d time.Duration) (string, error) {
+	return h.execCmdIn(args, d, "")
+}
+
+// execCmdIn is execCmd with a standard input (local commands only).
+func (h *hub) execCmdIn(args []string, d time.Duration, stdin string) (string, error) {
 	if len(args) == 0 {
 		return "", errors.New("comando vuoto")
 	}
@@ -76,6 +84,9 @@ func (h *hub) execCmd(args []string, d time.Duration) (string, error) {
 		}
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
+		if stdin != "" {
+			cmd.Stdin = strings.NewReader(stdin)
+		}
 		err = cmd.Run()
 		if ctx.Err() != nil {
 			return out.String(), errors.New("tempo scaduto")
@@ -101,203 +112,66 @@ func (h *hub) execCmd(args []string, d time.Duration) (string, error) {
 	return out.String(), nil
 }
 
-// ---- the actions ----
+// ---- the pages ----
 
-// mgAction is a button of a page; danger asks first and stands apart, in red.
+var mgPages = []struct{ key, label, about string }{
+	{"sess", "Sessioni", "Le sessioni del server scelto. Le azioni sono sulla riga; Nuova sessione ed Esegui un job sopra l'elenco."},
+	{"users", "Utenti", "Chi puo' usare ptscry su questo computer e chi lo amministra (root, admin_root_groups o admin_group)."},
+	{"keys", "Chiavi", "Le chiavi con cui un utente entra dal front-end SSH di questo computer."},
+	{"sys", "Sistema", "Controlli, host, monitor e servizio."},
+}
+
+// pageAvail: what a page needs. Users and keys exist only with the monitor
+// of this computer; the system page always has something (at least the host).
+func pageAvail(page, mode string) bool {
+	switch page {
+	case "users", "keys":
+		return mode == "local"
+	case "sess":
+		return mode != ""
+	}
+	for _, a := range mgActions {
+		if a.page == page && a.avail(mode) {
+			return true
+		}
+	}
+	return false
+}
+
+// mgAction is a button of the system page; danger asks first and is red;
+// output opens what the command printed in a window.
 type mgAction struct {
-	page    string // sess, host, admin, svc
+	page    string
 	section string
 	label   string
 	about   string
 	cap     int
 	danger  bool
-	args    func(d *manageDialog) ([]string, error)
+	output  bool
+	args    []string
 	special string // "host-start", "service:<verb>"
-	reload  bool   // the list of the sessions changes
-}
-
-func needName(d *manageDialog) (string, error) {
-	n := strings.TrimSpace(d.name.Text())
-	if !nameRe.MatchString(n) {
-		return "", errors.New("scegli una sessione dall'elenco o scrivine il nome (lettere, cifre, _ . -)")
-	}
-	return n, nil
-}
-
-func needUser(d *manageDialog) (string, error) {
-	u := strings.TrimSpace(d.user.Text())
-	if !nameRe.MatchString(u) {
-		return "", errors.New("scrivi il nome dell'utente")
-	}
-	return u, nil
-}
-
-func cmdFields(d *manageDialog) ([]string, error) {
-	f := strings.Fields(d.cmd.Text())
-	if len(f) == 0 {
-		return nil, errors.New("scrivi il comando da eseguire")
-	}
-	return f, nil
-}
-
-func simpleOp(op string) func(d *manageDialog) ([]string, error) {
-	return func(d *manageDialog) ([]string, error) {
-		n, err := needName(d)
-		if err != nil {
-			return nil, err
-		}
-		return []string{op, n}, nil
-	}
-}
-
-var keyRefRe = regexp.MustCompile(`^([0-9]{1,4}|SHA256:[A-Za-z0-9+/]{43})$`)
-
-// userArgs: "ptscry admin setup <part> <verb> [flags] USER [rest]"; an empty
-// string in pre marks where the user goes (else at the end, before rest).
-func userArgs(part, verb string, rest ...string) func(d *manageDialog) ([]string, error) {
-	return func(d *manageDialog) ([]string, error) {
-		u, err := needUser(d)
-		if err != nil {
-			return nil, err
-		}
-		a := []string{"admin", "setup", part, verb}
-		placed := false
-		for _, r := range rest {
-			if r == "" {
-				a, placed = append(a, u), true
-			} else {
-				a = append(a, r)
-			}
-		}
-		if !placed {
-			a = append(a, u)
-		}
-		return a, nil
-	}
-}
-
-func fixedArgs(args ...string) func(d *manageDialog) ([]string, error) {
-	return func(*manageDialog) ([]string, error) { return args, nil }
-}
-
-// the pages of the dialog, as the settings
-var mgPages = []struct{ key, label, about string }{
-	{"sess", "Sessioni e job", "Le sessioni del server scelto: scegline una dall'elenco per agire su di lei, oppure creane una nuova o lancia un job."},
-	{"host", "Host", "Il processo che tiene le tue sessioni su questo computer: avvio, configurazione, verifiche, arresto."},
-	{"admin", "Amministrazione", "Solo con il monitor di questo computer, come root, membro di admin_root_groups o di admin_group: tutti gli utenti, audit, TOTP."},
-	{"svc", "Servizio", "Il servizio systemd ptscry-monitor di questo computer (senza root la conferma la chiede pkexec)."},
+	reload  bool
 }
 
 var mgActions = []mgAction{
-	{page: "sess", section: "Sessione scelta", label: "Stato", about: "processi, dimensioni, client collegati", cap: capAll, args: simpleOp("status")},
-	{page: "sess", section: "Sessione scelta", label: "Risultato del job", about: "aspetta la fine del job e ne mostra il codice", cap: capAll, args: simpleOp("wait")},
-	{page: "sess", section: "Sessione scelta", label: "Congela", about: "ferma tutti i suoi processi (SIGSTOP)", cap: capAll, args: simpleOp("freeze"), reload: true},
-	{page: "sess", section: "Sessione scelta", label: "Scongela", about: "li fa ripartire", cap: capAll, args: simpleOp("thaw"), reload: true},
-	{page: "sess", section: "Sessione scelta", label: "Termina / scarta", about: "chiude la sessione: i programmi ricevono l'hangup", cap: capAll, danger: true, args: simpleOp("kill"), reload: true},
-	{page: "sess", section: "Crea", label: "Nuova sessione staccata", about: "con il nome scritto sopra; il comando e' facoltativo", cap: capAll, reload: true, args: func(d *manageDialog) ([]string, error) {
-		n, err := needName(d)
-		if err != nil {
-			return nil, err
-		}
-		a := []string{"new", "-d", "-n", n}
-		return append(a, strings.Fields(d.cmd.Text())...), nil
-	}},
-	{page: "sess", section: "Crea", label: "Esegui un job", about: "il comando in una sessione staccata; il risultato resta", cap: capAll, reload: true, args: func(d *manageDialog) ([]string, error) {
-		n, err := needName(d)
-		if err != nil {
-			return nil, err
-		}
-		c, err := cmdFields(d)
-		if err != nil {
-			return nil, err
-		}
-		return append([]string{"run", "-d", "-n", n}, c...), nil
-	}},
-
-	{page: "host", section: "Avvio", label: "Avvia l'host", about: "per le sessioni senza server; resta acceso chiudendo la finestra", cap: capStandby, special: "host-start"},
-	{page: "host", section: "Controlli", label: "Configurazione", about: "la configurazione in uso (ptscry config)", cap: capLocal, args: fixedArgs("config")},
-	{page: "host", section: "Controlli", label: "Verifica", about: "installazione, permessi, configurazione (ptscry check)", cap: capLocal, args: fixedArgs("check")},
-	{page: "host", section: "Controlli", label: "Elenco delle sessioni", about: "come ptscry list", cap: capAll, args: fixedArgs("list")},
-	{page: "host", section: "Arresto", label: "Ferma l'host", about: "tutte le tue sessioni su questo server terminano", cap: capAll, danger: true, args: fixedArgs("stop"), reload: true},
-
-	{page: "admin", section: "Controlli", label: "Sessioni di tutti", about: "le sessioni di ogni utente (admin list)", cap: capAdmin, args: fixedArgs("admin", "list")},
-	{page: "admin", section: "Controlli", label: "Verifica l'audit", about: "la catena firmata dei registri (audit-verify)", cap: capAdmin, args: fixedArgs("audit-verify")},
-	{page: "admin", section: "Controlli", label: "Verifica l'utente", about: "i controlli del monitor per l'utente scritto sopra", cap: capAdmin, args: func(d *manageDialog) ([]string, error) {
-		u, err := needUser(d)
-		if err != nil {
-			return nil, err
-		}
-		return []string{"check", "-u", u}, nil
-	}},
-	// who may use ptscry and the front-end keys: "ptscry admin setup", done by the
-	// root monitor for root and the members of admin_group (no sudo)
-	{page: "admin", section: "Utenti di ptscry", label: "Elenco degli utenti", about: "i membri del gruppo di accesso e di quello degli amministratori", cap: capAdmin, args: fixedArgs("admin", "setup", "users", "list")},
-	{page: "admin", section: "Utenti di ptscry", label: "Aggiungi l'utente", about: "l'utente scritto sopra entra nel gruppo di accesso (l'account deve esistere)", cap: capAdmin, args: userArgs("users", "add")},
-	{page: "admin", section: "Utenti di ptscry", label: "Aggiungi come amministratore", about: "nel gruppo di accesso e in quello degli amministratori (root o admin_root_groups)", cap: capAdmin, args: userArgs("users", "add", "-admin")},
-	{page: "admin", section: "Utenti di ptscry", label: "Togli da amministratore", about: "resta utente, non più amministratore (root o admin_root_groups)", cap: capAdmin, danger: true, args: userArgs("users", "remove", "-admin")},
-	{page: "admin", section: "Utenti di ptscry", label: "Togli l'utente", about: "non può più usare ptscry; le sue sessioni si chiudono al prossimo controllo", cap: capAdmin, danger: true, args: userArgs("users", "remove")},
-	{page: "admin", section: "Chiavi del front-end SSH", label: "Elenco delle chiavi", about: "dell'utente scritto sopra, o di tutti se è vuoto", cap: capAdmin, args: func(d *manageDialog) ([]string, error) {
-		a := []string{"admin", "setup", "keys", "list"}
-		if u := strings.TrimSpace(d.user.Text()); u != "" {
-			if !nameRe.MatchString(u) {
-				return nil, errors.New("nome dell'utente non valido")
-			}
-			a = append(a, u)
-		}
-		return a, nil
-	}},
-	{page: "admin", section: "Chiavi del front-end SSH", label: "Importa da un file…", about: "una chiave pubblica (.pub) scelta qui, per l'utente scritto sopra", cap: capAdmin, special: "keys-file"},
-	{page: "admin", section: "Chiavi del front-end SSH", label: "Importa dalle sue chiavi SSH", about: "dal suo ~/.ssh/authorized_keys (solo se è un suo file, non un collegamento)", cap: capAdmin, args: userArgs("keys", "add", "", "-home")},
-	{page: "admin", section: "Chiavi del front-end SSH", label: "Rimuovi la chiave", about: "la chiave scritta sopra (numero dell'elenco o SHA256:...) dell'utente", cap: capAdmin, danger: true, args: func(d *manageDialog) ([]string, error) {
-		u, err := needUser(d)
-		if err != nil {
-			return nil, err
-		}
-		k := strings.TrimSpace(d.keyRef.Text())
-		if !keyRefRe.MatchString(k) {
-			return nil, errors.New("scrivi la chiave da togliere: il numero dell'elenco o l'impronta SHA256:...")
-		}
-		return []string{"admin", "setup", "keys", "remove", u, k}, nil
-	}},
-	{page: "admin", section: "Interventi sull'utente", label: "Registra il TOTP", about: "nuovo segreto TOTP per l'utente (sostituisce il precedente)", cap: capAdmin, danger: true, args: func(d *manageDialog) ([]string, error) {
-		u, err := needUser(d)
-		if err != nil {
-			return nil, err
-		}
-		return []string{"totp-init", u}, nil
-	}},
-	{page: "admin", section: "Interventi sull'utente", label: "Termina una sua sessione", about: "la sessione scritta sopra, dell'utente scritto sopra", cap: capAdmin, danger: true, args: func(d *manageDialog) ([]string, error) {
-		u, err := needUser(d)
-		if err != nil {
-			return nil, err
-		}
-		n, err := needName(d)
-		if err != nil {
-			return nil, err
-		}
-		return []string{"admin", "kill", u, n}, nil
-	}},
-	{page: "admin", section: "Interventi sull'utente", label: "Ferma il suo host", about: "tutte le sessioni dell'utente terminano", cap: capAdmin, danger: true, args: func(d *manageDialog) ([]string, error) {
-		u, err := needUser(d)
-		if err != nil {
-			return nil, err
-		}
-		return []string{"admin", "stop", u}, nil
-	}},
-	{page: "admin", section: "Monitor", label: "Sostituisci il monitor", about: "riesegue il binario aggiornato senza chiudere le sessioni (reexec)", cap: capAdmin, danger: true, args: fixedArgs("admin", "reexec")},
-
-	{page: "svc", section: "Stato", label: "Stato del servizio", about: "systemctl status ptscry-monitor", cap: capService, special: "service:status"},
-	{page: "svc", section: "Comandi", label: "Avvia", about: "avvia il monitor", cap: capService, special: "service:start"},
-	{page: "svc", section: "Comandi", label: "Rileggi la config", about: "applica le modifiche a /etc/ptscry senza fermare nulla", cap: capService, special: "service:reload"},
-	{page: "svc", section: "Comandi", label: "Riavvia", about: "ferma e riavvia il monitor", cap: capService, danger: true, special: "service:restart"},
-	{page: "svc", section: "Comandi", label: "Ferma", about: "nessun nuovo collegamento finche' non riparte", cap: capService, danger: true, special: "service:stop"},
+	{page: "sys", section: "Controlli", label: "Verifica l'installazione", about: "permessi, configurazione, servizio (ptscry check)", cap: capLocal, output: true, args: []string{"check"}},
+	{page: "sys", section: "Controlli", label: "Configurazione in uso", about: "ptscry config", cap: capLocal, output: true, args: []string{"config"}},
+	{page: "sys", section: "Controlli", label: "Verifica l'audit", about: "la catena firmata dei registri", cap: capAdmin, output: true, args: []string{"audit-verify"}},
+	{page: "sys", section: "Host", label: "Avvia l'host", about: "per le sessioni senza server; resta acceso chiudendo la finestra", cap: capStandby, special: "host-start"},
+	{page: "sys", section: "Host", label: "Ferma l'host", about: "tutte le tue sessioni su questo server terminano", cap: capAll, danger: true, args: []string{"stop"}, reload: true},
+	{page: "sys", section: "Monitor", label: "Sostituisci il monitor", about: "riesegue il binario aggiornato senza chiudere le sessioni", cap: capAdmin, danger: true, args: []string{"admin", "reexec"}},
+	{page: "sys", section: "Servizio ptscry-monitor", label: "Stato", about: "systemctl status", cap: capService, output: true, special: "service:status"},
+	{page: "sys", section: "Servizio ptscry-monitor", label: "Avvia", about: "avvia il monitor", cap: capService, special: "service:start"},
+	{page: "sys", section: "Servizio ptscry-monitor", label: "Rileggi la configurazione", about: "applica /etc/ptscry senza fermare nulla", cap: capService, special: "service:reload"},
+	{page: "sys", section: "Servizio ptscry-monitor", label: "Riavvia", about: "chiude tutte le sessioni", cap: capService, danger: true, special: "service:restart"},
+	{page: "sys", section: "Servizio ptscry-monitor", label: "Ferma", about: "nessun collegamento finche' non riparte", cap: capService, danger: true, special: "service:stop"},
 }
 
 // avail tells whether an action makes sense for the profile.
-func (a mgAction) avail(mode string, admin bool) bool {
+func (a mgAction) avail(mode string) bool {
 	switch a.cap {
 	case capAll:
-		return true
+		return mode != ""
 	case capLocal:
 		return mode == "standalone" || mode == "local"
 	case capAdmin:
@@ -310,14 +184,86 @@ func (a mgAction) avail(mode string, admin bool) bool {
 	return false
 }
 
-// pageAvail: a page with at least one action for the profile.
-func pageAvail(page, mode string) bool {
-	for _, a := range mgActions {
-		if a.page == page && a.avail(mode, false) {
-			return true
+// ---- what the monitor prints, read back ----
+
+type mgUser struct {
+	Name, UID, Note string
+	Admin           bool
+	Keys            int
+}
+
+// parseUsers reads "ptscry admin setup users list": a header line about the
+// groups, then USER UID ADMIN KEYS NOTE.
+func parseUsers(out string) (info string, users []mgUser) {
+	table := false
+	var head []string
+	for _, l := range strings.Split(cleanOutput(out), "\n") {
+		f := strings.Fields(l)
+		switch {
+		case len(f) >= 4 && f[0] == "USER" && f[1] == "UID":
+			table = true
+		case !table:
+			if t := strings.TrimSpace(l); t != "" {
+				head = append(head, t)
+			}
+		case len(f) >= 4:
+			u := mgUser{Name: f[0], UID: f[1], Admin: f[2] == "yes"}
+			if n, err := strconv.Atoi(f[3]); err == nil {
+				u.Keys = n
+			}
+			u.Note = strings.Join(f[4:], " ")
+			users = append(users, u)
 		}
 	}
-	return false
+	about := strings.Join(head, " · ")
+	for _, r := range [][2]string{{"access_group ", "gruppo di accesso "}, {"(local)", "(locale)"}, {"(directory (FreeIPA/SSSD))", "(da FreeIPA/SSSD)"},
+		{", admin_group ", " · amministratori "}, {"; root allowed: true", " · root ammesso"}, {"; root allowed: false", " · root non ammesso"},
+		{"admin_root_groups (root's authority on ptscry): ", "con l'autorita' di root: "}} {
+		about = strings.ReplaceAll(about, r[0], r[1])
+	}
+	return about, users
+}
+
+type mgKey struct {
+	N                          int
+	Type, Fingerprint, Comment string
+}
+
+var keyLineRe = regexp.MustCompile(`^\s+(\d+)\s+(\S+)\s+(SHA256:\S+)\s*(.*)$`)
+
+// parseKeys reads "ptscry admin setup keys list USER".
+func parseKeys(out string) []mgKey {
+	var keys []mgKey
+	for _, l := range strings.Split(cleanOutput(out), "\n") {
+		if m := keyLineRe.FindStringSubmatch(l); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			keys = append(keys, mgKey{N: n, Type: m[2], Fingerprint: m[3], Comment: strings.TrimSpace(m[4])})
+		}
+	}
+	return keys
+}
+
+type mgSess struct {
+	User, Name, Attached, Created, Cmd string
+}
+
+var colsRe = regexp.MustCompile(`\s{2,}`)
+
+// parseAllSessions reads "ptscry admin list" (USER NAME PID ATTACHED CREATED COMMAND).
+func parseAllSessions(out string) []mgSess {
+	var list []mgSess
+	for _, l := range strings.Split(cleanOutput(out), "\n") {
+		f := colsRe.Split(strings.TrimSpace(l), -1)
+		if len(f) < 5 || f[0] == "USER" {
+			continue
+		}
+		s := mgSess{User: f[0], Name: f[1], Attached: f[3], Created: f[4]}
+		if len(f) > 5 {
+			s.Cmd = strings.Join(f[5:], "  ")
+		}
+		list = append(list, s)
+	}
+	return list
 }
 
 // ---- the dialog ----
@@ -329,35 +275,50 @@ type manageDialog struct {
 	prof    string // the profile of the page shown
 	page    string
 	pageBtn []widget.Clickable
-	name    widget.Editor
-	cmd     widget.Editor
-	user    widget.Editor
-	keyRef  widget.Editor // a front-end key: number in the list or SHA256:...
-	out     widget.Editor
-	btn     []widget.Clickable
 	close   widget.Clickable
-	clear   widget.Clickable
-	copyOut widget.Clickable
 	refresh widget.Clickable
-	sessL   widget.List
-	sessBtn []widget.Clickable
+	list    widget.List
 
-	mu       sync.Mutex
-	text     string
-	changed  bool
-	busy     bool
-	sess     []sessInfo
-	sessErr  string
-	loading  bool
-	loadedAt time.Time
+	// sessions
+	allBtn   [2]widget.Clickable // mine, everybody's
+	all      bool
+	newSess  widget.Clickable
+	newJob   widget.Clickable
+	sessRows []mgRowBtns
+	allRows  []mgRowBtns
+	userRows []mgRowBtns
+	keyRows  []mgRowBtns
+	addUser  widget.Clickable
+	keyUser  *combo
+	keyFile  widget.Clickable
+	keyPaste widget.Clickable
+	keyHome  widget.Clickable
+	sysBtn   []widget.Clickable
+	wantKeys string // the keys page opens on this user
+	keysOf   string // the user whose keys are shown
+
+	mu         sync.Mutex
+	busy       string // the action in progress ("" none)
+	sess       []sessInfo
+	allSess    []mgSess
+	users      []mgUser
+	usersAbout string
+	keys       []mgKey
+	loadErr    map[string]string // per page
+	loading    map[string]bool
 }
 
+// mgRowBtns: the buttons of one row of a table.
+type mgRowBtns struct{ b [5]widget.Clickable }
+
 func (g *gui) openManageDialog() {
-	d := &manageDialog{g: g, modes: map[string]string{}, btn: make([]widget.Clickable, len(mgActions)),
-		pageBtn: make([]widget.Clickable, len(mgPages)), page: "sess",
-		where: newCombo("server o computer su cui agire", "nessun profilo ptscry")}
-	d.name.SingleLine, d.cmd.SingleLine, d.user.SingleLine, d.keyRef.SingleLine = true, true, true, true
-	d.out.ReadOnly = true
+	d := &manageDialog{g: g, modes: map[string]string{}, pageBtn: make([]widget.Clickable, len(mgPages)), page: "sess",
+		where:   newCombo("server o computer su cui agire", "nessun profilo ptscry"),
+		keyUser: newCombo("utente", "nessun utente: aggiungilo in Utenti"),
+		sysBtn:  make([]widget.Clickable, len(mgActions)),
+		loadErr: map[string]string{}, loading: map[string]bool{}}
+	d.list.Axis = layout.Vertical
+	d.keyUser.onPick = func(it comboItem) { d.loadKeys(it.Value) }
 	var items []comboItem
 	g.setMu.Lock()
 	for _, p := range g.set.Profiles {
@@ -379,15 +340,9 @@ func (g *gui) openManageDialog() {
 	d.where.SetItems(items)
 	if t := g.curTab(); t != nil && !g.home {
 		cur = t.profile
-		if d.modes[cur] != "shell" && d.modes[cur] != "ssh" {
-			d.name.SetText(t.sessionName())
-		}
 	}
 	if r, ok := g.selectedRow(); ok && (g.kbdSide || g.home) && (r.kind == nodeServer || r.kind == nodeSession) {
 		cur = r.profile // working in the side bar: what is selected there
-		if r.kind == nodeSession {
-			d.name.SetText(r.session)
-		}
 	}
 	if !d.where.Choose(cur) && len(items) > 0 {
 		d.where.Choose(items[0].Value)
@@ -397,15 +352,7 @@ func (g *gui) openManageDialog() {
 
 func (d *manageDialog) Cancel() {}
 
-// dialogWidth: wider than the others, for the two columns.
-func (d *manageDialog) dialogWidth() int { return 760 }
-
-func (d *manageDialog) show(s string) {
-	d.mu.Lock()
-	d.text, d.changed = s, true
-	d.mu.Unlock()
-	d.g.invalidate()
-}
+func (d *manageDialog) dialogWidth() int { return 820 }
 
 // profile is the chosen server ("" when the field holds something else).
 func (d *manageDialog) profile() string {
@@ -415,24 +362,31 @@ func (d *manageDialog) profile() string {
 	return ""
 }
 
-// loadSessions reads the sessions of the chosen server, in the background.
-func (d *manageDialog) loadSessions(prof string) {
+func (d *manageDialog) whereLabel() string {
+	if it, ok := d.where.Chosen(); ok {
+		return it.Label
+	}
+	return d.prof
+}
+
+// load runs a reading in the background, for the page shown.
+func (d *manageDialog) load(page string, f func(prof string) error) {
+	prof := d.prof
 	d.mu.Lock()
-	if d.loading {
+	if d.loading[page] {
 		d.mu.Unlock()
 		return
 	}
-	d.loading = true
+	d.loading[page] = true
 	d.mu.Unlock()
 	go func() {
-		list, err := d.g.hubFor(prof).sessions(true)
-		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+		err := f(prof)
 		d.mu.Lock()
-		d.loading, d.loadedAt = false, time.Now()
-		if d.prof == prof { // still the one shown
-			d.sess, d.sessErr = list, ""
+		d.loading[page] = false
+		if d.prof == prof {
+			d.loadErr[page] = ""
 			if err != nil {
-				d.sess, d.sessErr = nil, err.Error()
+				d.loadErr[page] = err.Error()
 			}
 		}
 		d.mu.Unlock()
@@ -440,82 +394,993 @@ func (d *manageDialog) loadSessions(prof string) {
 	}()
 }
 
-// run executes the action in the background and shows what it printed.
-func (d *manageDialog) run(a mgAction) {
-	prof := d.profile()
-	if prof == "" {
-		d.show("scegli il server o il computer su cui agire")
+func (d *manageDialog) loadSessions() {
+	d.load("sess", func(prof string) error {
+		list, err := d.g.hubFor(prof).sessions(true)
+		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+		d.mu.Lock()
+		if d.prof == prof {
+			d.sess = list
+		}
+		d.mu.Unlock()
+		return err
+	})
+}
+
+func (d *manageDialog) loadAll() {
+	d.load("all", func(prof string) error {
+		out, err := d.g.hubFor(prof).execCmd([]string{"admin", "list"}, 30*time.Second)
+		if err != nil {
+			return cmdError(out, err)
+		}
+		list := parseAllSessions(out)
+		d.mu.Lock()
+		if d.prof == prof {
+			d.allSess = list
+		}
+		d.mu.Unlock()
+		return nil
+	})
+}
+
+func (d *manageDialog) loadUsers() {
+	d.load("users", func(prof string) error {
+		out, err := d.g.hubFor(prof).execCmd([]string{"admin", "setup", "users", "list"}, 30*time.Second)
+		if err != nil {
+			return cmdError(out, err)
+		}
+		about, users := parseUsers(out)
+		d.mu.Lock()
+		if d.prof == prof {
+			d.users, d.usersAbout = users, about
+		}
+		d.mu.Unlock()
+		items := make([]comboItem, 0, len(users))
+		for _, u := range users {
+			det := fmt.Sprintf("%d chiavi", u.Keys)
+			if u.Admin {
+				det = "amministratore · " + det
+			}
+			items = append(items, comboItem{Label: u.Name, Detail: det, Value: u.Name})
+		}
+		d.g.runOnUI(func() {
+			cur := d.keyUser.Value()
+			d.keyUser.SetItems(items)
+			if cur != "" {
+				d.keyUser.Choose(cur)
+			}
+		})
+		return nil
+	})
+}
+
+func (d *manageDialog) loadKeys(user string) {
+	d.keysOf = user
+	d.mu.Lock()
+	d.keys = nil
+	d.mu.Unlock()
+	if user == "" {
 		return
 	}
-	h := d.g.hubFor(prof)
-	var args []string
-	if a.special == "keys-file" {
-		// the file is chosen and read here, by this user (the CLI sends its text
-		// to the monitor, which reads no path)
-		u, err := needUser(d)
+	d.load("keys", func(prof string) error {
+		out, err := d.g.hubFor(prof).execCmd([]string{"admin", "setup", "keys", "list", user}, 30*time.Second)
 		if err != nil {
-			d.show(err.Error())
-			return
+			return cmdError(out, err)
 		}
+		keys := parseKeys(out)
+		d.mu.Lock()
+		if d.prof == prof && d.keysOf == user {
+			d.keys = keys
+		}
+		d.mu.Unlock()
+		return nil
+	})
+}
+
+// reloadPage reads again what the page shows.
+func (d *manageDialog) reloadPage() {
+	switch d.page {
+	case "sess":
+		if d.all {
+			d.loadAll()
+		} else {
+			d.loadSessions()
+		}
+	case "users":
+		d.loadUsers()
+	case "keys":
+		if d.keyUser.Value() != "" {
+			d.loadKeys(d.keyUser.Value())
+		}
+		d.loadUsers()
+	}
+}
+
+// cmdError is the error of a command with what it printed (its own message
+// is clearer than "exit status 1").
+func cmdError(out string, err error) error {
+	if t := strings.TrimSpace(cleanOutput(out)); t != "" {
+		return errors.New(t)
+	}
+	return err
+}
+
+// mgRun is one action to run.
+type mgRun struct {
+	label   string   // what it is, for the notice and the windows
+	args    []string // ptscry arguments
+	stdin   string
+	special string
+	output  bool // show what it printed in a window
+	reload  bool
+}
+
+// run executes the action in the background: an error opens a window with
+// the message; a success is a notice (or a window with the output).
+func (d *manageDialog) run(r mgRun) {
+	prof := d.prof
+	if prof == "" {
+		return
+	}
+	d.mu.Lock()
+	if d.busy != "" {
+		d.mu.Unlock()
+		d.g.flash("attendi: %s e' ancora in corso", d.busy)
+		return
+	}
+	d.busy = r.label
+	d.mu.Unlock()
+	d.g.invalidate()
+	h := d.g.hubFor(prof)
+	where := d.whereLabel()
+	go func() {
+		var out string
+		var err error
+		cmdline := "ptscry " + strings.Join(r.args, " ")
+		switch {
+		case r.special == "host-start":
+			cmdline = "ptscry host"
+			if err = startHost(h); err == nil {
+				out = "host avviato"
+			}
+		case strings.HasPrefix(r.special, "service:"):
+			verb := strings.TrimPrefix(r.special, "service:")
+			cmdline = "systemctl " + verb + " ptscry-monitor"
+			out, err = runService(verb)
+		default:
+			out, err = h.execCmdIn(r.args, 90*time.Second, r.stdin)
+		}
+		out = strings.TrimRight(cleanOutput(out), "\n")
+		d.mu.Lock()
+		d.busy = ""
+		d.mu.Unlock()
+		d.g.runOnUI(func() {
+			switch {
+			case err != nil:
+				d.g.logAct(true, "Gestione ptscry, %s: %s: %v", where, r.label, err)
+				// what the command said is the message; "exit status 1" adds nothing
+				msg := strings.TrimSpace(strings.ReplaceAll("\n"+out, "\nptscry: ", "\n"))
+				var ee *exec.ExitError
+				if msg == "" {
+					msg = err.Error()
+				} else if !errors.As(err, &ee) && !strings.HasPrefix(err.Error(), "uscita ") && !strings.Contains(msg, err.Error()) {
+					msg += "\n\n(" + err.Error() + ")"
+				}
+				d.g.showMessage(r.label+": non riuscito", msg, "$ "+cmdline+"  ·  "+where, true)
+			case r.output:
+				d.g.showMessage(r.label, out, "$ "+cmdline+"  ·  "+where, false)
+			default:
+				d.g.flashInfo("%s (%s): fatto", r.label, where)
+			}
+			if r.reload {
+				d.reloadPage()
+				d.g.refreshTree()
+			}
+		})
+	}()
+}
+
+// ask runs r after a confirmation (dangerous actions).
+func (d *manageDialog) ask(what string, r mgRun) {
+	ok := r.label
+	if f := strings.Fields(ok); len(f) > 0 {
+		ok = f[0] // the verb: "Termina", "Rimuovi"...
+	}
+	d.g.stackDialog(&confirmDialog{head: "Confermi?", text: what + "\n\nDove: " + d.whereLabel() + ".", okLabel: ok, danger: true, do: func() { d.run(r) }})
+}
+
+func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
+	if d.close.Clicked(gtx) {
+		g.closeDialog()
+		return layout.Dimensions{}
+	}
+	prof := d.profile()
+	mode := d.modes[prof]
+	if prof != d.prof {
+		// another server: its pages and what they show
+		d.mu.Lock()
+		d.prof, d.sess, d.allSess, d.users, d.keys = prof, nil, nil, nil, nil
+		d.loadErr = map[string]string{}
+		d.mu.Unlock()
+		d.keysOf = ""
+		d.keyUser.SetItems(nil)
+		d.keyUser.Clear()
+		if !pageAvail(d.page, mode) {
+			d.page = "sess"
+		}
+		if mode != "local" {
+			d.all = false
+		}
+		if prof != "" {
+			d.reloadPage()
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	for i, pg := range mgPages {
+		if d.pageBtn[i].Clicked(gtx) && pageAvail(pg.key, mode) && d.page != pg.key {
+			d.page = pg.key
+			if pg.key == "keys" && d.wantKeys == "" && d.keyUser.Value() == "" {
+				d.mu.Lock()
+				if len(d.users) > 0 {
+					d.wantKeys = d.users[0].Name
+				}
+				d.mu.Unlock()
+			}
+			d.reloadPage()
+		}
+	}
+	if d.wantKeys != "" {
+		u := d.wantKeys
+		d.wantKeys = ""
+		d.page = "keys"
+		if !d.keyUser.Choose(u) {
+			d.keyUser.ed.SetText(u)
+		}
+		d.loadKeys(u)
+		d.loadUsers()
+	}
+	if d.refresh.Clicked(gtx) && prof != "" {
+		d.reloadPage()
+	}
+	d.mu.Lock()
+	busy := d.busy
+	d.mu.Unlock()
+
+	kids := []layout.FlexChild{
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(g.title("Gestione ptscry")),
+				layout.Rigid(layout.Spacer{Width: 16}.Layout),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return d.where.Layout(gtx, g) }),
+			)
+		}),
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			var ch []layout.FlexChild
+			for i, pg := range mgPages {
+				i, pg := i, pg
+				if !pageAvail(pg.key, mode) {
+					continue // not for this server: not shown
+				}
+				if len(ch) > 0 {
+					ch = append(ch, layout.Rigid(layout.Spacer{Width: 4}.Layout))
+				}
+				ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return g.segButton(gtx, &d.pageBtn[i], pg.label, d.page == pg.key, true)
+				}))
+			}
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, ch...)
+		}),
+	}
+	if prof == "" {
+		kids = append(kids, g.row(gtx, small(g, "Scegli in alto un server ptscry o questo computer.")))
+	} else {
+		for _, pg := range mgPages {
+			if pg.key == d.page {
+				kids = append(kids, g.row(gtx, small(g, pg.about)))
+			}
+		}
+		switch d.page {
+		case "sess":
+			kids = append(kids, d.sessionsPage(gtx, g, mode)...)
+		case "users":
+			kids = append(kids, d.usersPage(gtx, g)...)
+		case "keys":
+			kids = append(kids, d.keysPage(gtx, g)...)
+		case "sys":
+			kids = append(kids, d.systemPage(gtx, g, mode)...)
+		}
+	}
+	status := ""
+	if busy != "" {
+		status = busy + ": in corso..."
+	}
+	kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, small(g, status)),
+			layout.Rigid(g.smallButton(&d.close, "Chiudi", theme.accent)),
+		)
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+}
+
+// ---- tables ----
+
+// mgCol is a column: its title and its share of the width (0 = the buttons).
+type mgCol struct {
+	title string
+	w     float32
+}
+
+// toolbar: the buttons above a table, and "Aggiorna" on the right.
+func (d *manageDialog) toolbar(gtx layout.Context, g *gui, btns ...layout.Widget) layout.FlexChild {
+	return g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+		var ch []layout.FlexChild
+		for _, b := range btns {
+			ch = append(ch, layout.Rigid(b), layout.Rigid(layout.Spacer{Width: 6}.Layout))
+		}
+		ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Min} }),
+			layout.Rigid(g.smallButton(&d.refresh, "Aggiorna", theme.input)))
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, ch...)
+	})
+}
+
+// table draws the header and n rows; cells(i) gives the texts of row i,
+// buttons(i) its buttons (on the right). empty is shown when there are none.
+func (d *manageDialog) table(gtx layout.Context, g *gui, cols []mgCol, btnW int, n int, page, empty string,
+	cells func(i int) []string, buttons func(i int) []layout.Widget) layout.FlexChild {
+	d.mu.Lock()
+	errText, loading := d.loadErr[page], d.loading[page]
+	d.mu.Unlock()
+	return g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+		h := gtx.Dp(300)
+		gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, h))
+		paint.FillShape(gtx.Ops, theme.input, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Op(gtx.Ops))
+		line := func(gtx layout.Context, texts []string, head bool, btns []layout.Widget) layout.Dimensions {
+			var ch []layout.FlexChild
+			for j, c := range cols {
+				t := ""
+				if j < len(texts) {
+					t = texts[j]
+				}
+				t, j := t, j
+				ch = append(ch, layout.Flexed(c.w, func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(g.th, 13, t)
+					l.MaxLines = 1
+					l.Color = theme.fg
+					if head {
+						l.Color, l.TextSize = theme.chromeText, 12
+						l.Font.Weight = font.Bold
+					} else if j == 0 {
+						l.Font.Weight = font.SemiBold
+					}
+					return layout.Inset{Right: 8}.Layout(gtx, l.Layout)
+				}))
+			}
+			// the buttons in a column of their own, the same width in every row
+			// and in the header, so that the columns line up
+			ch = append(ch, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				w := gtx.Dp(unit.Dp(btnW))
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				var bc []layout.FlexChild
+				for k, b := range btns {
+					if k > 0 {
+						bc = append(bc, layout.Rigid(layout.Spacer{Width: 4}.Layout))
+					}
+					bc = append(bc, layout.Rigid(b))
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceStart}.Layout(gtx, bc...)
+			}))
+			return layout.Inset{Left: 10, Right: 8, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, ch...)
+			})
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				var heads []string
+				for _, c := range cols {
+					heads = append(heads, c.title)
+				}
+				dims := line(gtx, heads, true, nil)
+				paint.FillShape(gtx.Ops, theme.line, clip.Rect{Min: image.Pt(0, dims.Size.Y-gtx.Dp(1)), Max: dims.Size}.Op())
+				return dims
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				msg := ""
+				switch {
+				case n == 0 && loading:
+					msg = "lettura in corso..."
+				case n == 0 && errText != "":
+					msg = "Non letto: " + errText
+				case n == 0:
+					msg = empty
+				}
+				if msg != "" {
+					return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						l := material.Label(g.th, 13, msg)
+						l.Color = theme.chromeText
+						if errText != "" && !loading {
+							l.Color = theme.warn
+						}
+						return l.Layout(gtx)
+					})
+				}
+				return material.List(g.th, &d.list).Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
+					return line(gtx, cells(i), false, buttons(i))
+				})
+			}),
+		)
+	})
+}
+
+func rowsFor(rows *[]mgRowBtns, n int) {
+	if len(*rows) < n {
+		*rows = append(*rows, make([]mgRowBtns, n-len(*rows))...)
+	}
+}
+
+// ---- sessions ----
+
+func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []layout.FlexChild {
+	if mode == "local" {
+		for i := range d.allBtn {
+			if d.allBtn[i].Clicked(gtx) && d.all != (i == 1) {
+				d.all = i == 1
+				d.reloadPage()
+			}
+		}
+	} else {
+		d.all = false
+	}
+	if d.newSess.Clicked(gtx) {
+		g.stackDialog(newForm("Nuova sessione", "Una sessione staccata: la apri poi dalla barra dei server.", "Crea", false,
+			[]formField{{label: "Nome", hint: "es. lavoro", value: g.freeSessionName(), check: checkName}, {label: "Comando (facoltativo; vuoto = la shell)", hint: "es. htop"}},
+			nil, func(v []string, _ []bool) {
+				d.run(mgRun{label: "Nuova sessione " + v[0], args: append([]string{"new", "-d", "-n", v[0]}, strings.Fields(v[1])...), reload: true})
+			}))
+	}
+	if d.newJob.Clicked(gtx) {
+		g.stackDialog(newForm("Esegui un job", "Il comando gira in una sessione staccata; il risultato resta finche' non lo leggi (Risultato).", "Esegui", false,
+			[]formField{{label: "Nome", hint: "es. backup", value: g.freeSessionName(), check: checkName}, {label: "Comando", hint: "es. make -j8 all", check: checkCmd}},
+			nil, func(v []string, _ []bool) {
+				d.run(mgRun{label: "Job " + v[0], args: append([]string{"run", "-d", "-n", v[0]}, strings.Fields(v[1])...), reload: true})
+			}))
+	}
+	var kids []layout.FlexChild
+	btns := []layout.Widget{g.smallButton(&d.newSess, "+ Nuova sessione", theme.accent), g.smallButton(&d.newJob, "Esegui un job", theme.input)}
+	if mode == "local" {
+		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = gtx.Dp(260)
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return g.segButton(gtx, &d.allBtn[0], "Le mie", !d.all, true)
+				}),
+				layout.Rigid(layout.Spacer{Width: 3}.Layout),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return g.segButton(gtx, &d.allBtn[1], "Di tutti", d.all, true)
+				}),
+			)
+		})
+	}
+	kids = append(kids, d.toolbar(gtx, g, btns...))
+	if d.all {
+		return append(kids, d.allSessionsTable(gtx, g))
+	}
+	d.mu.Lock()
+	list := append([]sessInfo(nil), d.sess...)
+	d.mu.Unlock()
+	rowsFor(&d.sessRows, len(list))
+	for i, s := range list {
+		rb := &d.sessRows[i]
+		name := s.Name
+		if rb.b[0].Clicked(gtx) {
+			d.run(mgRun{label: "Stato di " + name, args: []string{"status", name}, output: true})
+		}
+		if rb.b[1].Clicked(gtx) {
+			d.run(mgRun{label: "Risultato di " + name, args: []string{"wait", name}, output: true})
+		}
+		if rb.b[2].Clicked(gtx) {
+			if s.Frozen {
+				d.run(mgRun{label: "Scongela " + name, args: []string{"thaw", name}, reload: true})
+			} else {
+				d.run(mgRun{label: "Congela " + name, args: []string{"freeze", name}, reload: true})
+			}
+		}
+		if rb.b[3].Clicked(gtx) {
+			d.ask("Terminare la sessione "+name+"? I suoi programmi ricevono l'hangup.", mgRun{label: "Termina " + name, args: []string{"kill", name}, reload: true})
+		}
+	}
+	kids = append(kids, d.table(gtx, g, []mgCol{{"Sessione", 0.30}, {"Stato", 0.22}, {"Cartella", 0.48}}, 290, len(list), "sess",
+		"Nessuna sessione: creane una con + Nuova sessione.",
+		func(i int) []string {
+			s := list[i]
+			st := "staccata"
+			switch {
+			case s.Frozen:
+				st = "congelata"
+			case s.Attached == 1:
+				st = "1 collegato"
+			case s.Attached > 1:
+				st = fmt.Sprintf("%d collegati", s.Attached)
+			}
+			return []string{s.Name, st, s.Cwd}
+		},
+		func(i int) []layout.Widget {
+			rb := &d.sessRows[i]
+			frz := "Congela"
+			if list[i].Frozen {
+				frz = "Scongela"
+			}
+			return []layout.Widget{
+				g.smallButton(&rb.b[0], "Stato", theme.chrome),
+				g.smallButton(&rb.b[1], "Risultato", theme.chrome),
+				g.smallButton(&rb.b[2], frz, theme.chrome),
+				g.smallButton(&rb.b[3], "Termina", theme.warn),
+			}
+		}))
+	return kids
+}
+
+func (d *manageDialog) allSessionsTable(gtx layout.Context, g *gui) layout.FlexChild {
+	d.mu.Lock()
+	list := append([]mgSess(nil), d.allSess...)
+	d.mu.Unlock()
+	rowsFor(&d.allRows, len(list))
+	for i, s := range list {
+		rb := &d.allRows[i]
+		s := s
+		if rb.b[0].Clicked(gtx) {
+			d.ask("Terminare la sessione "+s.Name+" di "+s.User+"?", mgRun{label: "Termina " + s.User + "/" + s.Name, args: []string{"admin", "kill", s.User, s.Name}, reload: true})
+		}
+		if rb.b[1].Clicked(gtx) {
+			d.ask("Fermare l'host di "+s.User+"? Tutte le sue sessioni terminano.", mgRun{label: "Ferma l'host di " + s.User, args: []string{"admin", "stop", s.User}, reload: true})
+		}
+	}
+	return d.table(gtx, g, []mgCol{{"Utente", 0.17}, {"Sessione", 0.20}, {"Collegati", 0.11}, {"Creata", 0.22}, {"Comando", 0.30}}, 170, len(list), "all",
+		"Nessuna sessione aperta su questo computer.",
+		func(i int) []string {
+			s := list[i]
+			return []string{s.User, s.Name, s.Attached, s.Created, s.Cmd}
+		},
+		func(i int) []layout.Widget {
+			rb := &d.allRows[i]
+			return []layout.Widget{g.smallButton(&rb.b[0], "Termina", theme.warn), g.smallButton(&rb.b[1], "Ferma l'host", theme.warn)}
+		})
+}
+
+// ---- users ----
+
+func (d *manageDialog) usersPage(gtx layout.Context, g *gui) []layout.FlexChild {
+	if d.addUser.Clicked(gtx) {
+		g.stackDialog(newForm("Aggiungi un utente", "L'account deve esistere sul sistema (o in FreeIPA): entra nel gruppo di accesso di ptscry.", "Aggiungi", false,
+			[]formField{{label: "Utente", hint: "nome dell'account", check: checkName}},
+			[]string{"anche amministratore di ptscry (solo root o admin_root_groups)"},
+			func(v []string, c []bool) {
+				args := []string{"admin", "setup", "users", "add"}
+				if c[0] {
+					args = append(args, "-admin")
+				}
+				d.run(mgRun{label: "Aggiungi " + v[0], args: append(args, v[0]), reload: true})
+			}))
+	}
+	d.mu.Lock()
+	list := append([]mgUser(nil), d.users...)
+	about := d.usersAbout
+	d.mu.Unlock()
+	rowsFor(&d.userRows, len(list))
+	for i, u := range list {
+		rb := &d.userRows[i]
+		name := u.Name
+		if rb.b[0].Clicked(gtx) {
+			d.wantKeys = name
+		}
+		if rb.b[1].Clicked(gtx) {
+			if u.Admin {
+				d.ask(name+" non sara' piu' amministratore di ptscry (resta utente).", mgRun{label: "Togli amministratore a " + name, args: []string{"admin", "setup", "users", "remove", "-admin", name}, reload: true})
+			} else {
+				d.run(mgRun{label: "Rendi amministratore " + name, args: []string{"admin", "setup", "users", "add", "-admin", name}, reload: true})
+			}
+		}
+		if rb.b[2].Clicked(gtx) {
+			d.ask("Nuovo segreto TOTP per "+name+": quello di prima non vale piu'.", mgRun{label: "TOTP di " + name, args: []string{"totp-init", name}, output: true})
+		}
+		if rb.b[3].Clicked(gtx) {
+			d.run(mgRun{label: "Verifica di " + name, args: []string{"check", "-u", name}, output: true})
+		}
+		if rb.b[4].Clicked(gtx) {
+			d.ask(name+" non potra' piu' usare ptscry; le sue sessioni si chiudono al prossimo controllo.", mgRun{label: "Togli " + name, args: []string{"admin", "setup", "users", "remove", name}, reload: true})
+		}
+	}
+	kids := []layout.FlexChild{d.toolbar(gtx, g, g.smallButton(&d.addUser, "+ Aggiungi utente", theme.accent))}
+	if about != "" {
+		kids = append(kids, g.row(gtx, small(g, about)))
+	}
+	kids = append(kids, d.table(gtx, g, []mgCol{{"Utente", 0.30}, {"Ruolo", 0.28}, {"Chiavi", 0.12}, {"Note", 0.30}}, 300, len(list), "users",
+		"Nessun utente: aggiungine uno con + Aggiungi utente.",
+		func(i int) []string {
+			u := list[i]
+			role := "utente"
+			if u.Admin {
+				role = "amministratore"
+			}
+			return []string{u.Name, role, strconv.Itoa(u.Keys), u.Note}
+		},
+		func(i int) []layout.Widget {
+			rb := &d.userRows[i]
+			adm := "Rendi admin"
+			if list[i].Admin {
+				adm = "Togli admin"
+			}
+			return []layout.Widget{
+				g.smallButton(&rb.b[0], "Chiavi", theme.chrome),
+				g.smallButton(&rb.b[1], adm, theme.chrome),
+				g.smallButton(&rb.b[2], "TOTP", theme.chrome),
+				g.smallButton(&rb.b[3], "Verifica", theme.chrome),
+				g.smallButton(&rb.b[4], "Togli", theme.warn),
+			}
+		}))
+	return kids
+}
+
+// ---- keys ----
+
+func (d *manageDialog) keysPage(gtx layout.Context, g *gui) []layout.FlexChild {
+	user := strings.TrimSpace(d.keyUser.Value())
+	if user != d.keysOf && user != "" {
+		if it, ok := d.keyUser.Chosen(); ok && it.Value == user {
+			d.loadKeys(user)
+		}
+	}
+	need := func() bool {
+		if !nameRe.MatchString(user) {
+			g.showMessage("Chiavi", "Scegli prima l'utente (in alto a sinistra).", "", true)
+			return false
+		}
+		return true
+	}
+	if d.keyFile.Clicked(gtx) && need() {
+		u := user
 		go func() {
 			p, err := pickFile("Chiave pubblica di "+u+" (.pub)", "")
 			if err != nil || p == "" {
 				return
 			}
-			b := a
-			b.special = ""
-			b.args = fixedArgs("admin", "setup", "keys", "add", u, p)
-			d.g.runOnUI(func() { d.run(b) })
+			g.runOnUI(func() {
+				// the file is read here, by this user: the monitor reads no path
+				d.run(mgRun{label: "Chiave da file per " + u, args: []string{"admin", "setup", "keys", "add", u, p}, reload: true})
+			})
 		}()
-		return
 	}
-	if a.special == "" {
-		var err error
-		if args, err = a.args(d); err != nil {
-			d.show(err.Error())
-			return
-		}
+	if d.keyPaste.Clicked(gtx) && need() {
+		u := user
+		g.stackDialog(newForm("Incolla una chiave pubblica", "Una riga come in authorized_keys: ssh-ed25519 AAAA... commento", "Aggiungi", false,
+			[]formField{{label: "Chiave pubblica di " + u, hint: "ssh-ed25519 AAAA...", check: checkPubKey}}, nil,
+			func(v []string, _ []bool) {
+				d.run(mgRun{label: "Chiave incollata per " + u, args: []string{"admin", "setup", "keys", "add", u, "-"}, stdin: v[0] + "\n", reload: true})
+			}))
+	}
+	if d.keyHome.Clicked(gtx) && need() {
+		d.run(mgRun{label: "Chiavi SSH di " + user, args: []string{"admin", "setup", "keys", "add", user, "-home"}, reload: true})
 	}
 	d.mu.Lock()
-	d.busy = true
+	list := append([]mgKey(nil), d.keys...)
 	d.mu.Unlock()
-	d.show(a.label + ": in corso...")
-	go func() {
-		defer func() {
-			d.mu.Lock()
-			d.busy = false
-			d.mu.Unlock()
-			if a.reload {
-				d.loadSessions(prof)
-				d.g.refreshTree()
-			}
-			d.g.invalidate()
-		}()
-		var out string
-		var err error
-		head := "$ ptscry " + strings.Join(args, " ")
-		switch {
-		case a.special == "host-start":
-			head, out, err = "$ ptscry host", "", startHost(h)
-			if err == nil {
-				out = "host avviato"
-			}
-		case strings.HasPrefix(a.special, "service:"):
-			verb := strings.TrimPrefix(a.special, "service:")
-			head = "$ systemctl " + verb + " ptscry-monitor"
-			out, err = runService(verb)
-		default:
-			out, err = h.execCmd(args, 90*time.Second)
+	rowsFor(&d.keyRows, len(list))
+	for i, k := range list {
+		if d.keyRows[i].b[0].Clicked(gtx) {
+			d.ask("Togliere a "+user+" la chiave "+k.Type+" "+k.Fingerprint+"? Chi la usa non entra piu'.",
+				mgRun{label: "Rimuovi la chiave " + strconv.Itoa(k.N) + " di " + user, args: []string{"admin", "setup", "keys", "remove", user, k.Fingerprint}, reload: true})
 		}
-		res := head + "\n" + strings.TrimRight(cleanOutput(out), "\n")
-		if err != nil {
-			res += "\n[" + err.Error() + "]"
-			d.g.logAct(true, "Gestione ptscry, %s: %s: %v", prof, a.label, err)
-		} else if a.danger || a.reload {
-			d.g.logAct(false, "Gestione ptscry, %s: %s", prof, a.label)
+	}
+	kids := []layout.FlexChild{
+		d.toolbar(gtx, g,
+			func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(200), gtx.Dp(200)
+				return d.keyUser.Layout(gtx, g)
+			},
+			g.smallButton(&d.keyFile, "+ Da file .pub", theme.accent),
+			g.smallButton(&d.keyPaste, "+ Incolla", theme.input),
+			g.smallButton(&d.keyHome, "+ Dal suo ~/.ssh/authorized_keys", theme.input),
+		),
+	}
+	empty := "Scegli l'utente."
+	if user != "" {
+		empty = user + " non ha chiavi: aggiungine una con i pulsanti sopra."
+	}
+	kids = append(kids, d.table(gtx, g, []mgCol{{"#", 0.06}, {"Tipo", 0.18}, {"Impronta", 0.46}, {"Commento", 0.30}}, 80, len(list), "keys", empty,
+		func(i int) []string {
+			k := list[i]
+			return []string{strconv.Itoa(k.N), k.Type, k.Fingerprint, k.Comment}
+		},
+		func(i int) []layout.Widget {
+			return []layout.Widget{g.smallButton(&d.keyRows[i].b[0], "Rimuovi", theme.warn)}
+		}))
+	return kids
+}
+
+// ---- system ----
+
+func (d *manageDialog) systemPage(gtx layout.Context, g *gui, mode string) []layout.FlexChild {
+	for i := range mgActions {
+		a := mgActions[i]
+		if !d.sysBtn[i].Clicked(gtx) || !a.avail(mode) {
+			continue
 		}
-		d.show(res)
-	}()
+		r := mgRun{label: a.label, args: a.args, special: a.special, output: a.output, reload: a.reload}
+		if a.danger {
+			d.ask(a.label+": "+a.about+".", r)
+		} else {
+			d.run(r)
+		}
+	}
+	// the sections side by side, two per row: a schematic board
+	type sec struct {
+		name string
+		idx  []int
+	}
+	var secs []sec
+	for i, a := range mgActions {
+		if a.page != "sys" || !a.avail(mode) {
+			continue
+		}
+		if len(secs) == 0 || secs[len(secs)-1].name != a.section {
+			secs = append(secs, sec{name: a.section})
+		}
+		secs[len(secs)-1].idx = append(secs[len(secs)-1].idx, i)
+	}
+	card := func(s sec) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					paint.FillShape(gtx.Ops, theme.input, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(5)).Op(gtx.Ops))
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						ch := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Bottom: 6}.Layout(gtx, g.heading(s.name))
+						})}
+						for _, i := range s.idx {
+							i := i
+							a := mgActions[i]
+							bg := theme.chrome
+							if a.danger {
+								bg = theme.warn
+							}
+							ch = append(ch, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Bottom: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(170), gtx.Dp(170)
+											return g.smallButton(&d.sysBtn[i], a.label, bg)(gtx)
+										}),
+										layout.Rigid(layout.Spacer{Width: 8}.Layout),
+										layout.Flexed(1, small(g, a.about)),
+									)
+								})
+							}))
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
+					})
+				})
+		}
+	}
+	var kids []layout.FlexChild
+	for i := 0; i < len(secs); i += 2 {
+		left := secs[i]
+		var right *sec
+		if i+1 < len(secs) {
+			right = &secs[i+1]
+		}
+		kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			ch := []layout.FlexChild{layout.Flexed(1, card(left))}
+			ch = append(ch, layout.Rigid(layout.Spacer{Width: 10}.Layout))
+			if right != nil {
+				ch = append(ch, layout.Flexed(1, card(*right)))
+			} else {
+				ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, ch...)
+		}))
+	}
+	return kids
+}
+
+// ---- the small windows: a form, a message ----
+
+func checkName(s string) error {
+	if !nameRe.MatchString(s) {
+		return errors.New("solo lettere, cifre, _ . - (al massimo 64)")
+	}
+	return nil
+}
+
+func checkCmd(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return errors.New("scrivi il comando")
+	}
+	return nil
+}
+
+func checkPubKey(s string) error {
+	f := strings.Fields(s)
+	if len(f) < 2 || !strings.HasPrefix(f[1], "AAAA") || strings.ContainsAny(s, "\r\n") {
+		return errors.New("non sembra una chiave pubblica (tipo, poi AAAA..., poi un commento facoltativo)")
+	}
+	return nil
+}
+
+type formField struct {
+	label, hint, value string
+	check              func(string) error
+}
+
+// formDialog asks a few values over the dialog below it; OK checks them and
+// gives them to do.
+type formDialog struct {
+	head, about, okLabel string
+	danger               bool
+	fields               []formField
+	eds                  []widget.Editor
+	checks               []string
+	boxes                []widget.Bool
+	do                   func([]string, []bool)
+	ok, can              widget.Clickable
+	errText              string
+	focused              bool
+}
+
+func newForm(head, about, okLabel string, danger bool, fields []formField, checks []string, do func([]string, []bool)) *formDialog {
+	d := &formDialog{head: head, about: about, okLabel: okLabel, danger: danger, fields: fields, checks: checks, do: do,
+		eds: make([]widget.Editor, len(fields)), boxes: make([]widget.Bool, len(checks))}
+	for i := range d.eds {
+		d.eds[i].SingleLine, d.eds[i].Submit = true, true
+		d.eds[i].SetText(fields[i].value)
+		d.eds[i].SetCaret(len([]rune(fields[i].value)), 0)
+	}
+	return d
+}
+
+func (d *formDialog) Cancel() {}
+
+func (d *formDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
+	if d.can.Clicked(gtx) {
+		g.closeDialog()
+		return layout.Dimensions{}
+	}
+	submit := d.ok.Clicked(gtx)
+	for i := range d.eds {
+		for {
+			ev, ok := d.eds[i].Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				submit = true
+			}
+		}
+	}
+	if submit {
+		vals := make([]string, len(d.eds))
+		d.errText = ""
+		for i := range d.eds {
+			vals[i] = strings.TrimSpace(d.eds[i].Text())
+			if f := d.fields[i]; f.check != nil {
+				if err := f.check(vals[i]); err != nil {
+					d.errText = f.label + ": " + err.Error()
+					break
+				}
+			}
+		}
+		if d.errText == "" {
+			c := make([]bool, len(d.boxes))
+			for i := range d.boxes {
+				c[i] = d.boxes[i].Value
+			}
+			g.closeDialog()
+			d.do(vals, c)
+			return layout.Dimensions{}
+		}
+	}
+	if !d.focused && len(d.eds) > 0 {
+		d.focused = true
+		focusEditor(gtx, &d.eds[0])
+	}
+	kids := []layout.FlexChild{g.row(gtx, g.title(d.head))}
+	if d.about != "" {
+		kids = append(kids, g.row(gtx, small(g, d.about)))
+	}
+	for i := range d.eds {
+		i := i
+		kids = append(kids, g.row(gtx, labeled(g, d.fields[i].label, g.field(&d.eds[i], d.fields[i].hint))))
+	}
+	for i := range d.boxes {
+		kids = append(kids, g.row(gtx, material.CheckBox(g.th, &d.boxes[i], d.checks[i]).Layout))
+	}
+	if d.errText != "" {
+		kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := material.Label(g.th, 13, d.errText)
+			l.Color = theme.warn
+			return l.Layout(gtx)
+		}))
+	}
+	bg := theme.accent
+	if d.danger {
+		bg = theme.warn
+	}
+	kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx,
+			layout.Rigid(g.smallButton(&d.can, "Annulla", theme.input)),
+			layout.Rigid(layout.Spacer{Width: 8}.Layout),
+			layout.Rigid(g.smallButton(&d.ok, d.okLabel, bg)),
+		)
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+}
+
+// msgDialog shows a result or an error over the dialog below it; the text
+// can be selected and copied.
+type msgDialog struct {
+	head, sub string
+	isErr     bool
+	out       widget.Editor
+	copyBtn   widget.Clickable
+	ok        widget.Clickable
+}
+
+// showMessage opens the window (from the UI goroutine).
+func (g *gui) showMessage(head, text, sub string, isErr bool) {
+	d := &msgDialog{head: head, sub: sub, isErr: isErr}
+	d.out.ReadOnly = true
+	if strings.TrimSpace(text) == "" {
+		text = "(nessun testo)"
+	}
+	d.out.SetText(text)
+	g.stackDialog(d)
+}
+
+func (d *msgDialog) Cancel() {}
+
+func (d *msgDialog) dialogWidth() int { return 700 }
+
+func (d *msgDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
+	if d.ok.Clicked(gtx) {
+		g.closeDialog()
+		return layout.Dimensions{}
+	}
+	if d.copyBtn.Clicked(gtx) {
+		setClipboard(gtx, d.out.Text())
+		g.flashQuiet("testo copiato negli appunti")
+	}
+	kids := []layout.FlexChild{
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := material.Label(g.th, 17, d.head)
+			l.Font.Weight = font.Bold
+			l.Color = theme.fg
+			if d.isErr {
+				l.Color = theme.warn
+			}
+			return l.Layout(gtx)
+		}),
+	}
+	if d.sub != "" {
+		kids = append(kids, g.row(gtx, small(g, d.sub)))
+	}
+	kids = append(kids,
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.Y = gtx.Dp(380)
+			return g.fieldFont(&d.out, "", true)(gtx)
+		}),
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx,
+				layout.Rigid(g.smallButton(&d.copyBtn, "Copia", theme.input)),
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
+				layout.Rigid(g.smallButton(&d.ok, "OK", theme.accent)),
+			)
+		}),
+	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }
 
 // startHost starts the host of the profile without server and leaves it running.
@@ -573,322 +1438,6 @@ func runService(verb string) (string, error) {
 		err = nil // "inactive" exits non-zero: the text says it
 	}
 	return out.String(), err
-}
-
-func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
-	if d.close.Clicked(gtx) {
-		g.closeDialog()
-	}
-	if d.clear.Clicked(gtx) {
-		d.show("")
-	}
-	if d.copyOut.Clicked(gtx) {
-		d.mu.Lock()
-		t := d.text
-		d.mu.Unlock()
-		setClipboard(gtx, t)
-		g.flashQuiet("risultato copiato negli appunti")
-	}
-	prof := d.profile()
-	mode := d.modes[prof]
-	if prof != d.prof {
-		// another server: its pages, its sessions
-		d.mu.Lock()
-		d.prof, d.sess, d.sessErr = prof, nil, ""
-		d.mu.Unlock()
-		if prof != "" {
-			d.loadSessions(prof)
-		}
-		if !pageAvail(d.page, mode) {
-			d.page = "sess"
-		}
-	}
-	if d.refresh.Clicked(gtx) && prof != "" {
-		d.loadSessions(prof)
-	}
-	for i, pg := range mgPages {
-		if d.pageBtn[i].Clicked(gtx) && pageAvail(pg.key, mode) {
-			d.page = pg.key
-		}
-	}
-	d.mu.Lock()
-	if d.changed {
-		d.out.SetText(d.text)
-		d.changed = false
-	}
-	busy := d.busy
-	d.mu.Unlock()
-
-	// the clicks of the buttons: the dangerous ones ask first
-	for i := range mgActions {
-		a := mgActions[i]
-		if d.btn[i].Clicked(gtx) && !busy && prof != "" && a.avail(mode, false) {
-			if a.danger {
-				what := a.label + " (" + a.about + ")"
-				if n := strings.TrimSpace(d.name.Text()); a.page == "sess" && n != "" {
-					what = a.label + " la sessione " + n + " (" + a.about + ")"
-				}
-				where := prof
-				if it, ok := d.where.Chosen(); ok {
-					where = it.Label
-				}
-				g.stackDialog(&confirmDialog{head: "Confermi?", text: what + ". Dove: " + where + ".", okLabel: a.label, danger: true, do: func() { d.run(a) }})
-			} else {
-				d.run(a)
-			}
-		}
-	}
-
-	kids := []layout.FlexChild{
-		g.row(gtx, g.title("Gestione ptscry")),
-		g.row(gtx, labeled(g, "Dove", func(gtx layout.Context) layout.Dimensions { return d.where.Layout(gtx, g) })),
-		// the pages
-		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
-			var ch []layout.FlexChild
-			for i, pg := range mgPages {
-				i, pg := i, pg
-				ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					// not gtx.Disabled(): a Clickable laid out disabled loses
-					// the first click once enabled again; a dim one ignores it
-					return g.segButton(gtx, &d.pageBtn[i], pg.label, d.page == pg.key, pageAvail(pg.key, mode))
-				}))
-				if i < len(mgPages)-1 {
-					ch = append(ch, layout.Rigid(layout.Spacer{Width: 4}.Layout))
-				}
-			}
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, ch...)
-		}),
-	}
-	about, off := "", []string{}
-	for _, pg := range mgPages {
-		if pg.key == d.page {
-			about = pg.about
-		}
-		if prof != "" && !pageAvail(pg.key, mode) {
-			off = append(off, pg.label)
-		}
-	}
-	if len(off) > 0 {
-		why := "per i server remoti"
-		if mode == "standalone" {
-			why = "senza server (servono il monitor e il servizio di questo computer)"
-		}
-		about += " (" + strings.Join(off, " e ") + ": non disponibil" + map[bool]string{true: "e", false: "i"}[len(off) == 1] + " " + why + ")"
-	}
-	kids = append(kids, g.row(gtx, small(g, about)))
-	if prof == "" {
-		kids = append(kids, g.row(gtx, small(g, "Scegli in \"Dove\" un server ptscry o questo computer.")))
-	} else {
-		switch d.page {
-		case "sess":
-			kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Flexed(0.42, func(gtx layout.Context) layout.Dimensions { return d.sessionList(gtx, g) }),
-					layout.Rigid(layout.Spacer{Width: 14}.Layout),
-					layout.Flexed(0.58, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							g.row(gtx, labeled(g, "Sessione (scelta nell'elenco o scritta qui)", g.field(&d.name, "nome della sessione"))),
-							g.row(gtx, d.actionGrid(g, mode, "sess", "Sessione scelta")),
-							g.row(gtx, g.heading("Crea")),
-							g.row(gtx, labeled(g, "Comando (separato da spazi, senza virgolette)", g.field(&d.cmd, "es. make -j8 all"))),
-							g.row(gtx, d.actionGrid(g, mode, "sess", "Crea")),
-						)
-					}),
-				)
-			}))
-		case "admin":
-			kids = append(kids,
-				g.row(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Flexed(0.34, labeled(g, "Utente", g.field(&d.user, "nome dell'utente"))),
-						layout.Rigid(layout.Spacer{Width: 10}.Layout),
-						layout.Flexed(0.33, labeled(g, "Sessione (per Termina)", g.field(&d.name, "nome della sessione"))),
-						layout.Rigid(layout.Spacer{Width: 10}.Layout),
-						layout.Flexed(0.33, labeled(g, "Chiave (per Rimuovi)", g.field(&d.keyRef, "numero o SHA256:..."))),
-					)
-				}))
-			kids = append(kids, d.actionRows(gtx, g, mode, "admin")...)
-		default:
-			kids = append(kids, d.actionRows(gtx, g, mode, d.page)...)
-		}
-	}
-	// the result, always at the bottom
-	resLabel := "Risultato"
-	if busy {
-		resLabel = "Risultato · in corso..."
-	}
-	kids = append(kids,
-		g.row(gtx, g.heading(resLabel)),
-		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(170)
-			gtx.Constraints.Max.Y = gtx.Dp(170)
-			return g.fieldFont(&d.out, "qui compare quello che il comando scrive", true)(gtx)
-		}),
-		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx,
-				layout.Rigid(g.smallButton(&d.copyOut, "Copia", theme.input)),
-				layout.Rigid(layout.Spacer{Width: 8}.Layout),
-				layout.Rigid(g.smallButton(&d.clear, "Pulisci", theme.input)),
-				layout.Rigid(layout.Spacer{Width: 8}.Layout),
-				layout.Rigid(g.smallButton(&d.close, "Chiudi", theme.accent)),
-			)
-		}),
-	)
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
-	if d.profile() != prof {
-		// chosen in this frame: draw again at once with its pages (else the
-		// buttons stay as they were, disabled, until something else redraws)
-		gtx.Execute(op.InvalidateCmd{})
-	}
-	return dims
-}
-
-// sessionList: the sessions of the server; a click chooses one.
-func (d *manageDialog) sessionList(gtx layout.Context, g *gui) layout.Dimensions {
-	d.mu.Lock()
-	list := append([]sessInfo(nil), d.sess...)
-	errText, loading := d.sessErr, d.loading
-	d.mu.Unlock()
-	if len(d.sessBtn) < len(list) {
-		d.sessBtn = append(d.sessBtn, make([]widget.Clickable, len(list)-len(d.sessBtn))...)
-	}
-	for i := range list {
-		if d.sessBtn[i].Clicked(gtx) {
-			d.name.SetText(list[i].Name)
-		}
-	}
-	cur := strings.TrimSpace(d.name.Text())
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, g.heading(fmt.Sprintf("Sessioni (%d)", len(list)))),
-				layout.Rigid(g.flatButton(&d.refresh, "Aggiorna")),
-			)
-		}),
-		layout.Rigid(layout.Spacer{Height: 4}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			h := gtx.Dp(236)
-			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, h))
-			paint.FillShape(gtx.Ops, theme.input, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Op(gtx.Ops))
-			switch {
-			case len(list) == 0 && loading:
-				return layout.UniformInset(10).Layout(gtx, small(g, "lettura delle sessioni..."))
-			case len(list) == 0 && errText != "":
-				return layout.UniformInset(10).Layout(gtx, small(g, "non lette: "+errText))
-			case len(list) == 0:
-				return layout.UniformInset(10).Layout(gtx, small(g, "nessuna sessione: creane una a destra"))
-			}
-			d.sessL.Axis = layout.Vertical
-			return layout.UniformInset(3).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return material.List(g.th, &d.sessL).Layout(gtx, len(list), func(gtx layout.Context, i int) layout.Dimensions {
-					si := list[i]
-					c := &d.sessBtn[i]
-					return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return layout.Background{}.Layout(gtx,
-							func(gtx layout.Context) layout.Dimensions {
-								switch {
-								case si.Name == cur:
-									paint.FillShape(gtx.Ops, theme.selection, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(3)).Op(gtx.Ops))
-								case c.Hovered():
-									paint.FillShape(gtx.Ops, theme.hover, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(3)).Op(gtx.Ops))
-								}
-								return layout.Dimensions{Size: gtx.Constraints.Min}
-							},
-							func(gtx layout.Context) layout.Dimensions {
-								det := ""
-								switch {
-								case si.Frozen:
-									det = "congelata"
-								case si.Attached > 0:
-									det = fmt.Sprintf("%d collegat%s", si.Attached, map[bool]string{true: "o", false: "i"}[si.Attached == 1])
-								default:
-									det = "staccata"
-								}
-								if si.Cwd != "" {
-									det += " · " + si.Cwd
-								}
-								return layout.Inset{Left: 8, Right: 6, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											l := material.Label(g.th, 13, si.Name)
-											l.Color = theme.fg
-											l.Font.Weight = font.SemiBold
-											l.MaxLines = 1
-											return l.Layout(gtx)
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											l := material.Label(g.th, 11, det)
-											l.Color = theme.disabled
-											l.MaxLines = 1
-											return l.Layout(gtx)
-										}),
-									)
-								})
-							})
-					})
-				})
-			})
-		}),
-	)
-}
-
-// actionGrid: the buttons of a section, in a row (the dangerous one last, red).
-func (d *manageDialog) actionGrid(g *gui, mode, page, section string) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		var ch []layout.FlexChild
-		for i := range mgActions {
-			i, a := i, mgActions[i]
-			if a.page != page || a.section != section || !a.avail(mode, false) {
-				continue
-			}
-			bg := theme.input
-			if a.danger {
-				bg = theme.warn
-				ch = append(ch, layout.Flexed(1, layout.Spacer{}.Layout)) // apart, on the right
-			}
-			ch = append(ch, layout.Rigid(g.smallButton(&d.btn[i], a.label, bg)), layout.Rigid(layout.Spacer{Width: 6}.Layout))
-		}
-		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, ch...)
-	}
-}
-
-// actionRows: one row per action, the button and what it does, by section;
-// the dangerous ones in red.
-func (d *manageDialog) actionRows(gtx layout.Context, g *gui, mode, page string) []layout.FlexChild {
-	var kids []layout.FlexChild
-	section := ""
-	for i := range mgActions {
-		i, a := i, mgActions[i]
-		if a.page != page || !a.avail(mode, false) {
-			continue
-		}
-		if a.section != section {
-			section = a.section
-			kids = append(kids, g.row(gtx, g.heading(section)))
-		}
-		bg := theme.input
-		if a.danger {
-			bg = theme.warn
-		}
-		kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(210)
-						gtx.Constraints.Max.X = gtx.Dp(210)
-						return g.smallButton(&d.btn[i], a.label, bg)(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: 12}.Layout),
-					layout.Flexed(1, small(g, a.about)),
-				)
-			})
-		}))
-	}
-	if len(kids) == 0 {
-		kids = append(kids, g.row(gtx, small(g, "Niente da fare qui per questo profilo.")))
-	}
-	return kids
 }
 
 var ansiRe = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
