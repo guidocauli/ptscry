@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ptscry-gui installer (Linux and macOS) - Guido Cauli <guido.cauli@gmail.com>
 #
+#   ./install.sh                      guided installation (wizard), when run in a terminal
 #   ./install.sh [options]            install (run it from the unpacked package)
 #   ./install.sh --uninstall [opts]   remove what a previous install put there
 #
@@ -23,6 +24,8 @@
 #   --uninstall  remove: --user removes every ptscry program from ~/.local/bin;
 #                --system leaves the server (the settings in ~/.config/ptscry
 #                are never touched)
+#   --wizard     the guided installation even with other options or no terminal
+#   --no-wizard  no questions: what the options say
 #   -h           this help
 #
 # "ptscry" (the command used by the "senza server" profile) goes next to
@@ -38,6 +41,8 @@ PREFIX=""
 UNINST=0
 SERVER=ask
 SERVER_PATH=""
+WIZARD=auto
+NARGS=$#
 
 usage() { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 say()  { printf '==> %s\n' "$*"; }
@@ -53,6 +58,8 @@ while [ $# -gt 0 ]; do
     --no-server) SERVER=no ;;
     --server-only) SERVER=only ;;
     --server-path) shift; [ $# -gt 0 ] || fail "--server-path needs a file"; SERVER_PATH=$1 ;;
+    --wizard) WIZARD=yes ;;
+    --no-wizard) WIZARD=no ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -443,9 +450,125 @@ mac_uninstall() {
   say "done (the settings in ~/.config/ptscry were left alone)"
 }
 
+# ---------------------------------------------------------------- wizard ----
+# The guided installation: what is on this computer, what to do, the next steps.
+ask_yn() { # ask_yn "question" Y|N -> 0 = yes
+  local a="" def=$2
+  printf '%s [%s] ' "$1" "$([ "$def" = Y ] && echo S/n || echo s/N)" > /dev/tty
+  read -r a < /dev/tty || true
+  case "$a" in
+    s|S|si|SI|sì|y|Y|yes) return 0 ;;
+    n|N|no|NO) return 1 ;;
+    *) [ "$def" = Y ] ;;
+  esac
+}
+
+as_root() { # as_root cmd...: directly when root, else with sudo
+  if [ "$(id -u)" = 0 ]; then "$@"; return; fi
+  command -v sudo >/dev/null 2>&1 || { echo "  serve root, ma sudo non c'e': esegui da root: $*"; return 1; }
+  sudo "$@"
+}
+
+wizard_state() { # the state of this computer, in words
+  local p v me
+  linux_dirs
+  me=""; [ -x "$BIN/ptscry" ] && me=$(version_of "$BIN/ptscry")
+  WZ_ME=${me:-}
+  WZ_SRV=$(server_path || true)
+  WZ_SRVV=""
+  [ -n "$WZ_SRV" ] && [ -e "$WZ_SRV" ] && [ "$(stat -c %u "$WZ_SRV" 2>/dev/null)" = 0 ] && WZ_SRVV=$(version_of "$WZ_SRV")
+  WZ_ACTIVE=no; WZ_ENABLED=no
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl is-active --quiet ptscry-monitor 2>/dev/null && WZ_ACTIVE=yes
+    systemctl is-enabled --quiet ptscry-monitor 2>/dev/null && WZ_ENABLED=yes
+  fi
+  return 0
+}
+
+wizard() {
+  local cli new choice self
+  cli=$(find_file ptscry) || fail "ptscry not found next to this script"
+  new=$(version_of "$cli")
+  self="$HERE/$(basename "$0")"
+  MODE=user; wizard_state
+  cat > /dev/tty <<TXT
+
+  ptscry $new (ptscry-gui $(g=$(find_file ptscry-gui) && "$g" -version 2>/dev/null | awk 'NR==1{print $2}')) - Guido Cauli <guido.cauli@gmail.com>
+  Installazione guidata
+
+  ptscry si usa in due modi:
+    - per te: la GUI, il client e le sessioni personali (persistenti, solo tue),
+      senza root, tutto in $BIN
+    - server di sistema: il monitor di root, per tutti gli utenti di questo
+      computer, con audit a prova di manomissione e accesso via SSH (serve sudo)
+
+  Su questo computer:
+    - per te:              $( [ -n "$WZ_ME" ] && echo "ptscry $WZ_ME in $BIN" || echo "non installato" )
+    - server di sistema:   $( if [ -n "$WZ_SRVV" ]; then echo "ptscry $WZ_SRVV in $WZ_SRV, servizio $( [ "$WZ_ACTIVE" = yes ] && echo attivo || echo fermo )"; elif [ -n "$WZ_SRV" ]; then echo "il servizio indica $WZ_SRV, che manca"; else echo "non installato"; fi )
+    - questo pacchetto:    $new
+
+  Cosa vuoi fare?
+    1) installare o aggiornare per me (GUI, client, sessioni personali)
+    2) installare o aggiornare per tutti gli utenti, con il server di sistema (sudo)
+    3) solo il server di sistema: installarlo o aggiornarlo (sudo)
+    4) disinstallare quello che ho installato per me
+    5) uscire
+TXT
+  printf '  Scelta [1]: ' > /dev/tty
+  read -r choice < /dev/tty || choice=5
+  echo > /dev/tty
+  case "${choice:-1}" in
+    1)
+      MODE=user; linux_install; user_server_note; path_note
+      wizard_state
+      if [ -n "$WZ_SRV" ] && [ "$WZ_SRVV" != "$new" ]; then
+        echo > /dev/tty
+        if ask_yn "  Il server di sistema e' ${WZ_SRVV:-assente o illeggibile}: aggiornarlo a $new adesso (sudo)?" N; then
+          as_root "$self" --server-only ${WZ_SRV:+--server-path "$WZ_SRV"} || true
+        fi
+      fi ;;
+    2) as_root "$self" --system --server --no-wizard || return 1 ;;
+    3) as_root "$self" --server-only ${WZ_SRV:+--server-path "$WZ_SRV"} || return 1 ;;
+    4) MODE=user; linux_uninstall; return 0 ;;
+    *) echo "  Nessuna modifica." > /dev/tty; return 0 ;;
+  esac
+  # the server: first start and configuration
+  wizard_state
+  if [ "${choice:-1}" != 1 ] && [ -n "$WZ_SRVV" ] && [ "$WZ_ACTIVE" = no ]; then
+    echo > /dev/tty
+    if ask_yn "  Configurare adesso il server (utenti, chiavi, front-end SSH: sudo ptscry setup)?" Y; then
+      as_root "$WZ_SRV" setup || true
+    fi
+    if ask_yn "  Abilitare e avviare il servizio ptscry-monitor adesso?" Y; then
+      as_root systemctl enable --now ptscry-monitor && wizard_state
+    fi
+  fi
+  cat > /dev/tty <<TXT
+
+  Prossimi passi:
+TXT
+  [ -n "$WZ_ME" ] || wizard_state
+  {
+    if [ "${choice:-1}" = 1 ]; then
+      echo "    - apri ptscry-gui dal menu delle applicazioni (o: $BIN/ptscry-gui)"
+      echo "    - le Sessioni personali funzionano subito; per un server: + nella barra dei server"
+    fi
+    if [ -n "$WZ_SRVV" ]; then
+      [ "$WZ_ACTIVE" = yes ] || echo "    - avvia il server: sudo systemctl enable --now ptscry-monitor"
+      echo "    - utenti e chiavi: sudo ptscry setup (o, da amministratore, Gestione ptscry nella GUI)"
+      echo "    - controllo completo: sudo ptscry check"
+      echo "    - manuale: man ptscry, MANUALE.md (cap. 1.1: server di sistema e uso personale)"
+    fi
+  } > /dev/tty
+}
+
 if [ "$SERVER" = only ]; then
   [ "$OS" = Linux ] || fail "the server exists only on Linux"
   server_install
+  exit $?
+fi
+if [ "$OS" = Linux ] && { [ "$WIZARD" = yes ] || { [ "$WIZARD" = auto ] && [ "$NARGS" = 0 ] && [ -t 0 ] && [ -t 1 ]; }; }; then
+  wizard
   exit $?
 fi
 case "$OS" in

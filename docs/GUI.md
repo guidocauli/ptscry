@@ -82,6 +82,11 @@ Ogni pacchetto contiene l'installatore e le icone (l'icona e' anche dentro `ptsc
 | macOS | `./install.sh` (crea `~/Applications/ptscry-gui.app`) | `sudo ./install.sh --system` (`/Applications`) |
 | Windows | doppio clic su `install.bat` (in `%LOCALAPPDATA%\Programs\ptscry-gui`, menu Start dell'utente) | `install.bat -System` (chiede i privilegi di amministratore; `Program Files`, menu Start di tutti) |
 
+Lanciato in un terminale senza opzioni, `./install.sh` e' una **procedura guidata**: mostra cosa c'e' sul computer (ptscry
+per te, server di sistema, versione del pacchetto) e chiede cosa fare (per me; per tutti con il server; solo il server;
+disinstallare), poi, per un server nuovo, propone `ptscry setup` e l'avvio del servizio, e chiude con i prossimi passi.
+Con le opzioni (o `--no-wizard`) non chiede nulla.
+
 L'installazione per l'utente non esce dalla home: il `ptscry` delle sessioni senza server e' quello in `~/.local/bin`; se
 l'host di quelle sessioni gira ancora con il programma vecchio lo dice (passa al nuovo quando finisce, o con `ptscry stop`).
 Se il **server ptscry** del computer (il monitor di root) e' di un'altra versione, lo segnala e basta: si aggiorna con
