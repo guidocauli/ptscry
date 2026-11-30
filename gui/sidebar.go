@@ -770,7 +770,7 @@ func (g *gui) sideToolbar(gtx layout.Context) {
 		{"import", icons.FileFileDownload}, {"refresh", icons.NavigationRefresh}, {"open", icons.AVPlayArrow}}
 	sel, haveSel := g.selectedRow()
 	enabled := []bool{true, true,
-		haveSel && (sel.kind == nodeGroup || sel.kind == nodeServer && (sel.mode == "remote" || sel.mode == "ssh") || sel.kind == nodeSession),
+		haveSel && (sel.kind == nodeGroup || sel.kind == nodeServer && (sel.mode == "remote" || sel.mode == "ssh" || sel.mode == "local") || sel.kind == nodeSession),
 		haveSel && (sel.kind == nodeGroup || sel.kind == nodeServer && (sel.mode == "remote" || sel.mode == "ssh") || sel.kind == nodeSession),
 		true, true, haveSel && (sel.kind == nodeServer || sel.kind == nodeSession)}
 	var kids []layout.FlexChild
@@ -1331,7 +1331,7 @@ func (g *gui) openRow(r treeRow) {
 func (g *gui) editRow(r treeRow) {
 	switch r.kind {
 	case nodeServer:
-		if r.mode == "remote" || r.mode == "ssh" {
+		if r.mode == "remote" || r.mode == "ssh" || r.mode == "local" {
 			g.openServerDialog(r.profile, "")
 		} else {
 			g.flash("%s e' una voce predefinita: si regola in Impostazioni", r.label)
@@ -1482,6 +1482,10 @@ func (g *gui) treeMenu(r treeRow, pos image.Point) {
 					g.deleteRow(treeRow{kind: nodeServer, key: "p:" + r.profile, profile: r.profile, mode: r.mode})
 				}})
 		}
+		if r.mode == "local" {
+			items = append(items,
+				menuItem{label: "Modifica (porta, chiave)…", enabled: true, key: "F2", do: func(layout.Context) { g.openServerDialog(r.profile, "") }})
+		}
 	case nodeSession:
 		items = append(items, menuItem{label: r.session, head: true},
 			menuItem{label: "Apri", enabled: true, key: "Invio", do: func(layout.Context) { g.openSession(r.profile, r.session, false) }},
@@ -1542,13 +1546,14 @@ func (g *gui) openAllGroups(on bool) {
 func (g *gui) serverMenu() []menuItem {
 	r, ok := g.selectedRow()
 	own := ok && (r.kind == nodeGroup || r.kind == nodeSession || r.kind == nodeServer && (r.mode == "remote" || r.mode == "ssh"))
+	editable := own || ok && r.kind == nodeServer && r.mode == "local"
 	return []menuItem{
 		{label: "Aggiungi server…", enabled: true, key: sc("N"), do: func(layout.Context) { g.toolAction(0) }},
 		{label: "Nuovo gruppo…", enabled: true, do: func(layout.Context) { g.toolAction(1) }},
 		{label: "Importa server…", enabled: true, do: func(layout.Context) { g.openImportDialog() }},
 		{sep: true},
 		{label: "Apri il selezionato", enabled: ok && (r.kind == nodeServer || r.kind == nodeSession), key: "Invio", do: func(layout.Context) { g.openRow(r) }},
-		{label: "Modifica il selezionato…", enabled: own, key: "F2", do: func(layout.Context) { g.editRow(r) }},
+		{label: "Modifica il selezionato…", enabled: editable, key: "F2", do: func(layout.Context) { g.editRow(r) }},
 		{label: "Elimina il selezionato…", enabled: own, key: "Canc", do: func(layout.Context) { g.deleteRow(r) }},
 		{sep: true},
 		{label: "Aggiorna le sessioni", enabled: true, key: "F5", do: func(layout.Context) { g.refreshTree() }},

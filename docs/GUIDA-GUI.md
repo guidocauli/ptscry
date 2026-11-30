@@ -118,6 +118,11 @@ quelle rosse fermano o cancellano qualcosa e chiedono conferma. Il risultato res
 **File → Chiavi private → Importa una chiave**: scegli il file col selettore di sistema. La chiave viene controllata (privata, anche
 con passphrase) e copiata in `~/.config/ptscry/keys` con permessi 0600; l'originale non si tocca. Si puo' eliminare dalla stessa finestra.
 
+Per dare una chiave a un server: nella stessa finestra scegli la chiave, poi in **Usala per** il server (anche il **Server
+locale**) e premi **Assegna**. Oppure modifica il server (F2, o tasto destro → Modifica): il **Server locale** di "Questo
+computer" ha la porta del front-end e la chiave. La chiave pubblica va registrata sul server (`ptscry setup keys add UTENTE -`
+o Gestione ptscry → Amministrazione).
+
 ## 9. Se qualcosa non va
 
 | Sintomo | Cosa fare |

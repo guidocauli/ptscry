@@ -151,6 +151,9 @@ type keysDialog struct {
 	onUse              func(keyInfo) // set when opened from "Nuova sessione"
 	onClose            func()
 	clipText           string
+	// opened from the menu: give the selected key to a server
+	assignTo *combo
+	assign   widget.Clickable
 }
 
 // openKeysDialog shows the keys over the open dialog (if any) and goes back
@@ -164,6 +167,10 @@ func (g *gui) openKeysDialogFor(onUse func(keyInfo), onClose func()) {
 	d.genPass.SingleLine, d.genPass2.SingleLine = true, true
 	d.genPass.Mask, d.genPass2.Mask = '•', '•'
 	d.list.Axis = layout.Vertical
+	if onUse == nil {
+		d.assignTo = newCombo("scegli il server…", "nessun server che usi una chiave")
+		d.assignTo.SetItems(g.keyServerItems())
+	}
 	d.reload()
 	g.dlgMu.Lock()
 	if g.dlg != nil {
@@ -171,6 +178,48 @@ func (g *gui) openKeysDialogFor(onUse func(keyInfo), onClose func()) {
 	}
 	g.dlgMu.Unlock()
 	g.setDialog(d)
+}
+
+// keyServerItems: the servers a key can be given to (the local server, the
+// ptscry and SSH servers).
+func (g *gui) keyServerItems() []comboItem {
+	g.setMu.Lock()
+	defer g.setMu.Unlock()
+	var items []comboItem
+	for _, p := range g.set.Profiles {
+		switch p.Mode {
+		case "local", "remote", "ssh":
+			label := p.Name
+			if p.Mode == "local" {
+				label, _ = builtinLabel(p)
+			}
+			det := profileDesc(p)
+			if p.Identity != "" {
+				det += "  ·  chiave: " + filepath.Base(p.Identity)
+			}
+			items = append(items, comboItem{Label: label, Detail: det, Value: p.Name})
+		}
+	}
+	return items
+}
+
+// assignKey gives the key to the server: that server connects with it from
+// the next tab on (an SSH server switches to "File di chiave").
+func (g *gui) assignKey(server string, k keyInfo) error {
+	g.setMu.Lock()
+	p := g.set.profile(server)
+	if p == nil {
+		g.setMu.Unlock()
+		return fmt.Errorf("il server %q non esiste piu'", server)
+	}
+	p.Identity = k.Path
+	if p.Mode == "ssh" {
+		p.Auth = "key"
+	}
+	delete(g.hubs, server)
+	g.setMu.Unlock()
+	g.saveWorkspace()
+	return nil
 }
 
 func (d *keysDialog) reload() {
@@ -252,6 +301,23 @@ func (d *keysDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 			d.onUse(k)
 			d.finish(g)
 			return layout.Dimensions{}
+		}
+		if d.assignTo != nil && d.assign.Clicked(gtx) {
+			if srv := d.assignTo.Value(); srv == "" {
+				g.flash("scegli il server a cui dare la chiave %q", sel.Name)
+			} else if err := g.assignKey(srv, *sel); err != nil {
+				g.flash("%v", err)
+			} else {
+				label := srv
+				for _, it := range d.assignTo.items {
+					if it.Value == srv {
+						label = it.Label
+					}
+				}
+				d.assignTo.SetItems(g.keyServerItems())
+				d.assignTo.Choose(srv)
+				g.flashInfo("chiave %q assegnata a %q: vale dalla prossima connessione (la pubblica va registrata sul server)", sel.Name, label)
+			}
 		}
 		if d.copyPub.Clicked(gtx) {
 			if line, err := publicKeyLine(*sel); err != nil {
@@ -395,6 +461,20 @@ func (d *keysDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 			)
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, b...)
 		}))
+		if d.assignTo != nil {
+			kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := material.Label(g.th, 13, "Usala per ")
+						l.Color = theme.fg
+						return l.Layout(gtx)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return d.assignTo.Layout(gtx, g) }),
+					layout.Rigid(layout.Spacer{Width: 6}.Layout),
+					layout.Rigid(g.smallButton(&d.assign, "Assegna", theme.accent)),
+				)
+			}))
+		}
 		if d.renaming {
 			kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

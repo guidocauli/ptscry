@@ -30,7 +30,7 @@ var swatchColors = []string{"", "#e05252", "#e8913a", "#e3c53b", "#4caf50", "#26
 
 type serverDialog struct {
 	orig    string // the server being changed ("" = a new one)
-	kind    string // kindPtscry or kindSSH
+	kind    string // kindPtscry, kindSSH, or kindLocal (the "Server locale" of this computer: port, key and look only)
 	kindBtn [2]widget.Clickable
 
 	name, host, port, user widget.Editor
@@ -104,6 +104,10 @@ func (g *gui) openServerDialog(orig, gr string) {
 
 func (d *serverDialog) fill(p profile) {
 	d.kind = kindPtscry
+	if p.Mode == "local" {
+		d.kind = kindLocal
+		p.Target = localTarget(p)
+	}
 	parse := rclient.ParseTarget
 	if p.Mode == "ssh" {
 		d.kind = kindSSH
@@ -164,6 +168,9 @@ func buildTarget(host, port, user string) (string, error) {
 
 // save checks the fields and writes the server; it returns its name.
 func (d *serverDialog) save(g *gui) (string, error) {
+	if d.kind == kindLocal {
+		return d.saveLocal(g)
+	}
 	t, err := buildTarget(d.host.Text(), d.port.Text(), d.user.Text())
 	if err != nil {
 		return "", err
@@ -250,6 +257,37 @@ func (d *serverDialog) save(g *gui) (string, error) {
 	}
 	delete(g.hubs, name) // the next tab connects with the new settings; the open ones keep theirs
 	return name, nil
+}
+
+// saveLocal changes the "Server locale": the port of the front-end on
+// 127.0.0.1, the key, and how it shows in the list (it keeps its name and its
+// place under "Questo computer").
+func (d *serverDialog) saveLocal(g *gui) (string, error) {
+	port := strings.TrimSpace(d.port.Text())
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", fmt.Errorf("porta non valida: %q", port)
+	}
+	color := strings.TrimSpace(d.hex.Text())
+	if !validColor(color) {
+		return "", fmt.Errorf("colore non valido: scrivilo come #RRGGBB o sceglilo tra quelli pronti")
+	}
+	g.setMu.Lock()
+	defer g.setMu.Unlock()
+	p := g.set.profile(d.orig)
+	if p == nil || p.Mode != "local" {
+		return "", fmt.Errorf("il server locale non c'e' piu'")
+	}
+	target := "127.0.0.1:" + port
+	if target != localTarget(*p) {
+		p.Pinned = "" // another port, another key of the server to check
+	}
+	p.Target = target
+	p.Identity = strings.TrimSpace(d.keyCombo.Value())
+	p.Description = cleanLine(d.desc.Text(), 200)
+	p.Color = color
+	p.Favorite = d.fav.Value
+	delete(g.hubs, p.Name) // the next tab connects with the new settings
+	return p.Name, nil
 }
 
 // renameProfileLocked follows a server's new name everywhere (setMu held).
@@ -382,12 +420,19 @@ func (d *serverDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 	}
 	if !d.focused {
 		d.focused = true
-		focusEditor(gtx, &d.host)
-		if d.orig != "" {
+		switch {
+		case d.kind == kindLocal:
+			focusEditor(gtx, &d.port)
+		case d.orig != "":
 			focusEditor(gtx, &d.name)
+		default:
+			focusEditor(gtx, &d.host)
 		}
 	}
 	head := func(s string) layout.FlexChild { return g.row(gtx, g.heading(s)) }
+	if d.kind == kindLocal {
+		return d.layoutLocal(gtx, g, head)
+	}
 	title := "Aggiungi server"
 	if d.orig != "" {
 		title = "Modifica il server " + d.orig
@@ -470,6 +515,45 @@ func (d *serverDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 			)
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+}
+
+// layoutLocal: the "Server locale" of this computer has no address, user or
+// group to change: only the port of its front-end, the key and the look.
+func (d *serverDialog) layoutLocal(gtx layout.Context, g *gui, head func(string) layout.FlexChild) layout.Dimensions {
+	user, _ := rclient.CurrentUser()
+	kids := []layout.FlexChild{
+		g.row(gtx, g.title("Modifica il server locale")),
+		g.row(gtx, small(g, "Il server ptscry di questo computer, raggiunto dal suo front-end SSH su 127.0.0.1 come "+user+".")),
+		head("Server"),
+		g.row(gtx, labeled(g, "Porta del front-end (frontend_listen del server; di solito "+rclient.DefaultPort+")", g.field(&d.port, rclient.DefaultPort))),
+		head("Accesso"),
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions { return d.keyCombo.Layout(gtx, g) }),
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Rigid(g.smallButton(&d.browse, "Importa una chiave…", theme.input)),
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
+				layout.Rigid(g.smallButton(&d.manageKeys, "Elenco delle chiavi…", theme.input)),
+			)
+		}),
+		g.row(gtx, small(g, "La chiave pubblica va registrata sul server: ptscry setup keys add "+user+" -  (o Gestione ptscry > Amministrazione). Passphrase e codici TOTP si chiedono alla connessione.")),
+		head("Nell'elenco"),
+		g.row(gtx, labeled(g, "Descrizione (facoltativa)", g.field(&d.desc, "es. il server di questa macchina"))),
+		g.row(gtx, labeled(g, "Colore (sull'elenco e sui tab)", func(gtx layout.Context) layout.Dimensions {
+			return g.colorPicker(gtx, d.swatch, &d.hex)
+		})),
+		g.row(gtx, material.CheckBox(g.th, &d.fav, "Nei Preferiti").Layout),
+		layout.Rigid(layout.Spacer{Height: 4}.Layout),
+		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx,
+				layout.Rigid(g.smallButton(&d.can, "Annulla", theme.input)),
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
+				layout.Rigid(g.smallButton(&d.okOpen, "Salva e apri una sessione", theme.input)),
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
+				layout.Rigid(g.smallButton(&d.ok, "Salva", theme.accent)),
+			)
+		}),
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }
 

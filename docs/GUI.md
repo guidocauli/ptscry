@@ -304,8 +304,12 @@ separato (`Ctrl` `+` / `-` / `0`, `Ctrl`+rotella, o Impostazioni).
 **File → Chiavi private** (o "Elenco delle chiavi…" nel dialogo Nuova sessione, che si apre sopra di esso e poi torna li') e'
 un elenco ricercabile delle chiavi, con nome, tipo, impronta e "con passphrase". Sulla chiave scelta: **Usa questa chiave**
 (dal dialogo Nuova sessione), **Copia la chiave pubblica** (da incollare sul server: `ptscry setup keys add UTENTE -`),
-**Rinomina**, **Rimuovi** (conferma con un secondo clic). Sotto: **Importa da file…** e **Genera una nuova chiave…** (ed25519,
-con passphrase facoltativa; viene salvata anche la `.pub`).
+**Rinomina**, **Rimuovi** (conferma con un secondo clic). Aperto dal menu, **Usala per … → Assegna** da' la chiave scelta a un
+server (Server locale, ptscry o SSH; un server SSH passa a "File di chiave"): vale dalla connessione successiva. Sotto:
+**Importa da file…** e **Genera una nuova chiave…** (ed25519, con passphrase facoltativa; viene salvata anche la `.pub`).
+
+Il **Server locale** (sotto "Questo computer") si modifica con F2 o dal menu contestuale: porta del front-end su 127.0.0.1,
+chiave, descrizione, colore, Preferiti; nome e posizione restano quelli predefiniti.
 
 ### Come era prima
 

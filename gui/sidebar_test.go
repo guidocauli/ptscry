@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gioui.org/widget"
 )
 
 func testGUI(s settings) *gui {
@@ -298,5 +300,55 @@ func TestValidSessions(t *testing.T) {
 	out := validSessions(in)
 	if len(out) != 2 || out[0].Name != "ok" || out[1].Name != "main" || strings.ContainsRune(out[1].Cwd, 0x1b) {
 		t.Errorf("validSessions = %+v", out)
+	}
+}
+
+// the "Server locale" can be given a port and a key; assignKey from the list
+// of keys reaches the local, ptscry and SSH servers.
+func TestLocalServerKey(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	s := defaultSettings()
+	s.Profiles = append(s.Profiles, profile{Name: "web", Mode: "ssh", Target: "u@web:22"})
+	g := testGUI(s)
+	d := &serverDialog{orig: localName, keyCombo: newCombo("", ""), groupCombo: newCombo("", ""), swatch: make([]widget.Clickable, len(swatchColors))}
+	d.fill(*g.set.profile(localName))
+	if d.kind != kindLocal || d.port.Text() != "2222" {
+		t.Fatalf("fill: kind %q port %q", d.kind, d.port.Text())
+	}
+	d.port.SetText("2200")
+	d.keyCombo.ed.SetText("/k/id_ed25519")
+	d.desc.SetText("questa macchina")
+	if _, err := d.save(g); err != nil {
+		t.Fatal(err)
+	}
+	p := g.set.profile(localName)
+	if p.Mode != "local" || localTarget(*p) != "127.0.0.1:2200" || p.Identity != "/k/id_ed25519" || p.Description != "questa macchina" {
+		t.Fatalf("saved: %+v", *p)
+	}
+	re := g.set.sanitized()
+	if got := re.profile(localName); got == nil || got.Identity != "/k/id_ed25519" || localTarget(*got) != "127.0.0.1:2200" {
+		t.Fatalf("lost on reload: %+v", got)
+	}
+	d.port.SetText("99999")
+	if _, err := d.save(g); err == nil {
+		t.Error("bad port accepted")
+	}
+	// from the list of keys
+	items := g.keyServerItems()
+	if len(items) != 2 {
+		t.Fatalf("servers for a key: %+v", items)
+	}
+	if err := g.assignKey("web", keyInfo{Name: "k2", Path: "/k/k2"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := g.set.profile("web"); w.Identity != "/k/k2" || w.Auth != "key" {
+		t.Errorf("ssh server: %+v", *w)
+	}
+	if err := g.assignKey(localName, keyInfo{Name: "k2", Path: "/k/k2"}); err != nil || g.set.profile(localName).Identity != "/k/k2" {
+		t.Errorf("local server: %v %+v", err, *g.set.profile(localName))
+	}
+	if g.assignKey("nope", keyInfo{Path: "/x"}) == nil {
+		t.Error("unknown server accepted")
 	}
 }
