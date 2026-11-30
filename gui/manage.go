@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -37,8 +38,8 @@ import (
 // what a profile can do
 const (
 	capAll     = iota // every profile: through the SSH front-end or the local host
-	capLocal          // this computer (no server, or the server of this computer)
-	capAdmin          // this computer with the monitor: root or admin_group
+	capLocal          // any ptscry: this computer (with or without server) or a remote one
+	capAdmin          // a monitor, here or remote: root, admin_root_groups or admin_group
 	capService        // this computer, Linux: the systemd service of the monitor
 	capStandby        // only the profile without server: start the host
 )
@@ -47,6 +48,20 @@ var nameRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,63}$`) // not "-
 
 // localOnly are the commands that exist only on this computer (not over SSH).
 var localOnly = map[string]bool{"config": true, "check": true, "doctor": true, "admin": true, "audit-verify": true, "totp-init": true, "host": true}
+
+// remoteAdmin are the local-only commands a remote profile sends over SSH
+// too: they work over a plain ssh login (a shell), where the remote monitor
+// decides who administers it; the front-end and "ptscry login" refuse them.
+var remoteAdmin = map[string]bool{"config": true, "check": true, "admin": true, "audit-verify": true}
+
+// restrictedMsg: what a remote server says when it allows only the session commands.
+const restrictedMsg = "questo server accetta via SSH solo i comandi delle sessioni (front-end di ptscry o login ristretto " +
+	"\"ptscry login\"): per amministrarlo da qui serve un accesso ssh normale, con una shell, da amministratore di ptscry su quel server"
+
+func restrictedRefusal(out string) bool {
+	return strings.Contains(out, "not permitted over ssh") || strings.Contains(out, "not permitted over login") ||
+		strings.Contains(out, "command not permitted") || strings.Contains(out, "not permitted over the front-end")
+}
 
 // execCmd runs a ptscry command for the profile and returns what it printed.
 func (h *hub) execCmd(args []string, d time.Duration) (string, error) {
@@ -58,7 +73,7 @@ func (h *hub) execCmdIn(args []string, d time.Duration, stdin string) (string, e
 	if len(args) == 0 {
 		return "", errors.New("comando vuoto")
 	}
-	local := h.p.Mode == "standalone" || localOnly[args[0]]
+	local := h.p.Mode == "standalone" || (localOnly[args[0]] && !(h.p.Mode == "remote" && remoteAdmin[args[0]]))
 	if local {
 		if h.p.Mode == "remote" {
 			return "", errors.New("questo comando vale solo per questo computer: scegli il profilo locale")
@@ -102,11 +117,18 @@ func (h *hub) execCmdIn(args []string, d time.Duration, stdin string) (string, e
 		return "", err
 	}
 	var out bytes.Buffer
-	res, err := rclient.Run(cl, line, &out, &out)
+	var in io.Reader
+	if stdin != "" {
+		in = strings.NewReader(stdin)
+	}
+	res, err := rclient.RunInput(cl, line, in, &out, &out)
 	if err != nil {
 		return out.String(), err
 	}
 	if res.Code != 0 {
+		if remoteAdmin[args[0]] && restrictedRefusal(out.String()) {
+			return restrictedMsg, errors.New("non permesso da questo accesso")
+		}
 		return out.String(), fmt.Errorf("uscita %d", res.Code)
 	}
 	return out.String(), nil
@@ -116,17 +138,17 @@ func (h *hub) execCmdIn(args []string, d time.Duration, stdin string) (string, e
 
 var mgPages = []struct{ key, label, about string }{
 	{"sess", "Sessioni", "Le sessioni del server scelto. Le azioni sono sulla riga; Nuova sessione ed Esegui un job sopra l'elenco."},
-	{"users", "Utenti", "Chi puo' usare ptscry su questo computer e chi lo amministra (root, admin_root_groups o admin_group)."},
-	{"keys", "Chiavi", "Le chiavi con cui un utente entra dal front-end SSH di questo computer."},
+	{"users", "Utenti", "Chi puo' usare ptscry sul server scelto e chi lo amministra (root, admin_root_groups o admin_group). Su un server remoto serve un accesso ssh normale, da amministratore li'."},
+	{"keys", "Chiavi", "Le chiavi con cui un utente entra dal front-end SSH del server scelto."},
 	{"sys", "Sistema", "Controlli, host, monitor e servizio."},
 }
 
-// pageAvail: what a page needs. Users and keys exist only with the monitor
-// of this computer; the system page always has something (at least the host).
+// pageAvail: what a page needs. Users and keys exist only with a monitor
+// (this computer's or a remote one); the system page always has something.
 func pageAvail(page, mode string) bool {
 	switch page {
 	case "users", "keys":
-		return mode == "local"
+		return mode == "local" || mode == "remote"
 	case "sess":
 		return mode != ""
 	}
@@ -173,9 +195,9 @@ func (a mgAction) avail(mode string) bool {
 	case capAll:
 		return mode != ""
 	case capLocal:
-		return mode == "standalone" || mode == "local"
+		return mode == "standalone" || mode == "local" || mode == "remote"
 	case capAdmin:
-		return mode == "local"
+		return mode == "local" || mode == "remote"
 	case capService:
 		return mode == "local" && runtime.GOOS == "linux"
 	case capStandby:
@@ -510,6 +532,7 @@ type mgRun struct {
 	label   string   // what it is, for the notice and the windows
 	args    []string // ptscry arguments
 	stdin   string
+	after   func() // on the UI, after a success
 	special string
 	output  bool // show what it printed in a window
 	reload  bool
@@ -572,6 +595,9 @@ func (d *manageDialog) run(r mgRun) {
 			default:
 				d.g.flashInfo("%s (%s): fatto", r.label, where)
 			}
+			if err == nil && r.after != nil {
+				r.after()
+			}
 			if r.reload {
 				d.reloadPage()
 				d.g.refreshTree()
@@ -608,7 +634,7 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 		if !pageAvail(d.page, mode) {
 			d.page = "sess"
 		}
-		if mode != "local" {
+		if mode != "local" && mode != "remote" {
 			d.all = false
 		}
 		if prof != "" {
@@ -683,7 +709,7 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 		case "sess":
 			kids = append(kids, d.sessionsPage(gtx, g, mode)...)
 		case "users":
-			kids = append(kids, d.usersPage(gtx, g)...)
+			kids = append(kids, d.usersPage(gtx, g, mode)...)
 		case "keys":
 			kids = append(kids, d.keysPage(gtx, g)...)
 		case "sys":
@@ -821,7 +847,8 @@ func rowsFor(rows *[]mgRowBtns, n int) {
 // ---- sessions ----
 
 func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []layout.FlexChild {
-	if mode == "local" {
+	withAll := mode == "local" || mode == "remote" // a monitor: its administrators see everyone's sessions
+	if withAll {
 		for i := range d.allBtn {
 			if d.allBtn[i].Clicked(gtx) && d.all != (i == 1) {
 				d.all = i == 1
@@ -832,10 +859,15 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 		d.all = false
 	}
 	if d.newSess.Clicked(gtx) {
-		g.stackDialog(newForm("Nuova sessione", "Una sessione staccata: la apri poi dalla barra dei server.", "Crea", false,
+		g.stackDialog(newForm("Nuova sessione", "Una sessione staccata sul server scelto: la apri con Apri nell'elenco, o subito con la casella qui sotto.", "Crea", false,
 			[]formField{{label: "Nome", hint: "es. lavoro", value: g.freeSessionName(), check: checkName}, {label: "Comando (facoltativo; vuoto = la shell)", hint: "es. htop"}},
-			nil, func(v []string, _ []bool) {
-				d.run(mgRun{label: "Nuova sessione " + v[0], args: append([]string{"new", "-d", "-n", v[0]}, strings.Fields(v[1])...), reload: true})
+			[]string{"Aprila subito in una scheda"}, func(v []string, c []bool) {
+				r := mgRun{label: "Nuova sessione " + v[0], args: append([]string{"new", "-d", "-n", v[0]}, strings.Fields(v[1])...), reload: true}
+				if len(c) > 0 && c[0] {
+					prof, name := d.prof, v[0]
+					r.after = func() { g.openSession(prof, name, false) }
+				}
+				d.run(r)
 			}))
 	}
 	if d.newJob.Clicked(gtx) {
@@ -847,7 +879,7 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 	}
 	var kids []layout.FlexChild
 	btns := []layout.Widget{g.smallButton(&d.newSess, "+ Nuova sessione", theme.accent), g.smallButton(&d.newJob, "Esegui un job", theme.input)}
-	if mode == "local" {
+	if withAll {
 		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = gtx.Dp(260)
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -889,8 +921,11 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 		if rb.b[3].Clicked(gtx) {
 			d.ask("Terminare la sessione "+name+"? I suoi programmi ricevono l'hangup.", mgRun{label: "Termina " + name, args: []string{"kill", name}, reload: true})
 		}
+		if rb.b[4].Clicked(gtx) {
+			g.openSession(d.prof, name, false) // closes this window: the session is in its tab
+		}
 	}
-	kids = append(kids, d.table(gtx, g, []mgCol{{"Sessione", 0.30}, {"Stato", 0.22}, {"Cartella", 0.48}}, 290, len(list), "sess",
+	kids = append(kids, d.table(gtx, g, []mgCol{{"Sessione", 0.30}, {"Stato", 0.22}, {"Cartella", 0.48}}, 350, len(list), "sess",
 		"Nessuna sessione: creane una con + Nuova sessione.",
 		func(i int) []string {
 			s := list[i]
@@ -912,6 +947,7 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 				frz = "Scongela"
 			}
 			return []layout.Widget{
+				g.smallButton(&rb.b[4], "Apri", theme.accent),
 				g.smallButton(&rb.b[0], "Stato", theme.chrome),
 				g.smallButton(&rb.b[1], "Risultato", theme.chrome),
 				g.smallButton(&rb.b[2], frz, theme.chrome),
@@ -937,7 +973,7 @@ func (d *manageDialog) allSessionsTable(gtx layout.Context, g *gui) layout.FlexC
 		}
 	}
 	return d.table(gtx, g, []mgCol{{"Utente", 0.17}, {"Sessione", 0.20}, {"Collegati", 0.11}, {"Creata", 0.22}, {"Comando", 0.30}}, 170, len(list), "all",
-		"Nessuna sessione aperta su questo computer.",
+		"Nessuna sessione aperta su questo server.",
 		func(i int) []string {
 			s := list[i]
 			return []string{s.User, s.Name, s.Attached, s.Created, s.Cmd}
@@ -950,7 +986,8 @@ func (d *manageDialog) allSessionsTable(gtx layout.Context, g *gui) layout.FlexC
 
 // ---- users ----
 
-func (d *manageDialog) usersPage(gtx layout.Context, g *gui) []layout.FlexChild {
+func (d *manageDialog) usersPage(gtx layout.Context, g *gui, mode string) []layout.FlexChild {
+	totp := mode == "local" // the TOTP secrets are written by root on that computer: not over ssh
 	if d.addUser.Clicked(gtx) {
 		g.stackDialog(newForm("Aggiungi un utente", "L'account deve esistere sul sistema (o in FreeIPA): entra nel gruppo di accesso di ptscry.", "Aggiungi", false,
 			[]formField{{label: "Utente", hint: "nome dell'account", check: checkName}},
@@ -981,7 +1018,7 @@ func (d *manageDialog) usersPage(gtx layout.Context, g *gui) []layout.FlexChild 
 				d.run(mgRun{label: "Rendi amministratore " + name, args: []string{"admin", "setup", "users", "add", "-admin", name}, reload: true})
 			}
 		}
-		if rb.b[2].Clicked(gtx) {
+		if rb.b[2].Clicked(gtx) && totp {
 			d.ask("Nuovo segreto TOTP per "+name+": quello di prima non vale piu'.", mgRun{label: "TOTP di " + name, args: []string{"totp-init", name}, output: true})
 		}
 		if rb.b[3].Clicked(gtx) {
@@ -1011,13 +1048,14 @@ func (d *manageDialog) usersPage(gtx layout.Context, g *gui) []layout.FlexChild 
 			if list[i].Admin {
 				adm = "Togli admin"
 			}
-			return []layout.Widget{
+			ws := []layout.Widget{
 				g.smallButton(&rb.b[0], "Chiavi", theme.chrome),
 				g.smallButton(&rb.b[1], adm, theme.chrome),
-				g.smallButton(&rb.b[2], "TOTP", theme.chrome),
-				g.smallButton(&rb.b[3], "Verifica", theme.chrome),
-				g.smallButton(&rb.b[4], "Togli", theme.warn),
 			}
+			if totp {
+				ws = append(ws, g.smallButton(&rb.b[2], "TOTP", theme.chrome))
+			}
+			return append(ws, g.smallButton(&rb.b[3], "Verifica", theme.chrome), g.smallButton(&rb.b[4], "Togli", theme.warn))
 		}))
 	return kids
 }
@@ -1045,9 +1083,15 @@ func (d *manageDialog) keysPage(gtx layout.Context, g *gui) []layout.FlexChild {
 			if err != nil || p == "" {
 				return
 			}
+			// the file is read here, by this user (the monitor reads no path),
+			// and sent on the standard input: the same for a remote server
+			b, rerr := readSmall(p, 64<<10)
 			g.runOnUI(func() {
-				// the file is read here, by this user: the monitor reads no path
-				d.run(mgRun{label: "Chiave da file per " + u, args: []string{"admin", "setup", "keys", "add", u, p}, reload: true})
+				if rerr != nil {
+					g.showMessage("Chiave da file per "+u+": non riuscito", rerr.Error(), p, true)
+					return
+				}
+				d.run(mgRun{label: "Chiave da file per " + u, args: []string{"admin", "setup", "keys", "add", u, "-"}, stdin: string(b), reload: true})
 			})
 		}()
 	}
@@ -1452,4 +1496,24 @@ func cleanOutput(s string) string {
 		}
 		return -1
 	}, s)
+}
+
+// readSmall reads a small regular file (a public key), at most max bytes.
+func readSmall(p string, max int64) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("non e' un file normale")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("file troppo grande (oltre %d KiB): una chiave pubblica e' una riga", max>>10)
+	}
+	return b, nil
 }

@@ -45,6 +45,8 @@ chiudere le sessioni aperte).
 | Windows | doppio clic su `install.bat` | `install.bat -System` |
 
 Per togliere tutto: stesso comando con `--uninstall` (Windows: `-Uninstall`). Le impostazioni in `~/.config/ptscry` non si toccano mai.
+Il server di sistema (con il monitor) si toglie con `sudo ./install.sh --uninstall-server` (`--purge` anche configurazione e
+gruppi), o dalla procedura guidata: le sessioni aperte finiscono; audit e registrazioni restano.
 
 ## 3. Primo avvio
 
@@ -113,13 +115,17 @@ Per il computer in uso con server ptscry installato scegli invece il profilo **l
 
 **File → Gestione ptscry** (o tasto destro su un server → **Gestione ptscry…**). Scegli in alto il server, poi la scheda:
 
-- **Sessioni**: l'elenco delle sessioni; sulla riga Stato, Risultato, Congela, Termina; sopra + Nuova sessione ed Esegui
-  un job. Sul server locale, *Di tutti* mostra le sessioni di ogni utente (per gli amministratori).
-- **Utenti** (server locale): chi usa ptscry; sulla riga Chiavi, Rendi/Togli admin, TOTP, Verifica, Togli; sopra
-  + Aggiungi utente.
-- **Chiavi** (server locale): scegli l'utente, poi + Da file .pub, + Incolla o + Dal suo ~/.ssh/authorized_keys; Rimuovi
+- **Sessioni**: l'elenco delle sessioni; sulla riga Apri, Stato, Risultato, Congela, Termina; sopra + Nuova sessione
+  (anche da aprire subito) ed Esegui un job. *Di tutti* mostra le sessioni di ogni utente (per gli amministratori).
+- **Utenti**: chi usa ptscry; sulla riga Chiavi, Rendi/Togli admin, TOTP (solo su questo computer), Verifica, Togli;
+  sopra + Aggiungi utente.
+- **Chiavi**: scegli l'utente, poi + Da file .pub, + Incolla o + Dal suo ~/.ssh/authorized_keys; Rimuovi
   sulla riga.
 - **Sistema**: verifiche, host, monitor e servizio.
+
+Vale anche per un **server remoto**, con le tue credenziali: sessioni sempre; utenti, chiavi, sessioni di tutti e
+monitor se lì sei amministratore di ptscry e il profilo entra con un ssh normale (il front-end di ptscry e il login
+ristretto non permettono l'amministrazione da rete: la GUI lo dice).
 
 Se qualcosa va storto si apre una finestra con il messaggio; i risultati da leggere (stato, verifiche) si aprono in una
 finestra; il resto è un avviso in basso. Le azioni rosse chiedono conferma. Dettagli in GUI.md ("Gestione ptscry").

@@ -3,6 +3,7 @@
 /dist-server/
 /ptscry
 /ptscry-tui
+/ptscry-gui
 /gui/gui
 /gui/ptscry-gui
 /tui/tui

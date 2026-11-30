@@ -152,7 +152,8 @@ func RunInput(cl *ssh.Client, line string, stdin io.Reader, stdout, stderr io.Wr
 		return Result{}, err
 	}
 	defer s.Close()
-	s.Stdin, s.Stdout, s.Stderr = stdin, stdout, stderr
+	s.Stdin = stdin
+	s.Stdout, s.Stderr = serialized(stdout, stderr)
 	if err := s.Start(line); err != nil {
 		return Result{}, err
 	}

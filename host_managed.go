@@ -108,7 +108,7 @@ func runManagedHost() error {
 	h.audit.log("host_start", fields{"pid": os.Getpid(), "lifecycle": h.cfg.Lifecycle,
 		"version": progVersion, "mode": "managed"})
 
-	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+	discardSignals(syscall.SIGHUP, syscall.SIGPIPE)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	go func() {

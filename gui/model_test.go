@@ -220,8 +220,9 @@ func TestManageHelpers(t *testing.T) {
 		t.Errorf("cleanOutput = %q", got)
 	}
 	for _, a := range mgActions {
-		if a.avail("remote") && a.cap != capAll {
-			t.Errorf("%q must not be available on a remote server", a.label)
+		// remote: everything a monitor answers over ssh; never this computer's service or host
+		if a.avail("remote") != (a.cap == capAll || a.cap == capLocal || a.cap == capAdmin) {
+			t.Errorf("%q: available on a remote server = %v", a.label, a.avail("remote"))
 		}
 		if a.avail("standalone") && a.cap == capAdmin {
 			t.Errorf("%q must not be available without the monitor", a.label)
@@ -432,10 +433,37 @@ func TestManagePages(t *testing.T) {
 			t.Errorf("%q: page %q section %q about %q", a.label, a.page, a.section, a.about)
 		}
 	}
-	if !pageAvail("sess", "remote") || !pageAvail("sys", "remote") || pageAvail("users", "remote") || pageAvail("keys", "remote") {
+	if !pageAvail("sess", "remote") || !pageAvail("sys", "remote") || !pageAvail("users", "remote") || !pageAvail("keys", "remote") {
 		t.Error("pages of a remote server")
 	}
 	if pageAvail("users", "standalone") || !pageAvail("sys", "standalone") || !pageAvail("users", "local") || !pageAvail("keys", "local") {
 		t.Error("pages without server / with the monitor")
+	}
+}
+
+// The administration of a remote server goes over ssh; the computer's own
+// tools (TOTP secrets, the host without server) never do.
+func TestRemoteAdminRouting(t *testing.T) {
+	for _, c := range []string{"admin", "check", "config", "audit-verify"} {
+		if !localOnly[c] || !remoteAdmin[c] {
+			t.Errorf("%s: local %v remote %v", c, localOnly[c], remoteAdmin[c])
+		}
+	}
+	for _, c := range []string{"totp-init", "host"} {
+		if remoteAdmin[c] {
+			t.Errorf("%s must stay local", c)
+		}
+	}
+	h := &hub{p: profile{Name: "r", Mode: "remote", Target: "x@127.0.0.1:1"}}
+	if _, err := h.execCmd([]string{"totp-init", "u"}, time.Second); err == nil || !strings.Contains(err.Error(), "solo per questo computer") {
+		t.Errorf("totp-init on a remote profile: %v", err)
+	}
+	for _, out := range []string{`ptscry: "admin" is not permitted over ssh`, `ptscry: "config" is not permitted over login`, "operation not permitted over the front-end"} {
+		if !restrictedRefusal(out) {
+			t.Errorf("not recognised: %q", out)
+		}
+	}
+	if restrictedRefusal("ptscry: access denied: u is not an administrator of ptscry") {
+		t.Error("a refusal of the monitor is not the restricted login")
 	}
 }

@@ -315,6 +315,13 @@ e' tutto il programma; su Linux e' `ptscry -H ...`, accanto al client locale.
     ptscry -H mario@server.example.org new -A -n lavoro     crea o riattacca "lavoro"
     ptscry -H mario@server.example.org                      come sopra, sessione "main"
     ptscry -H mario@server list | attach lavoro | run -d -n job make | wait job | status job | kill lavoro
+    ptscry -H anna@server:22 admin list | admin setup keys add mario - < mario.pub     amministrazione (solo ssh normale)
+
+**Amministrazione remota.** `admin`, `check`, `config` e `audit-verify` passano solo se il server si raggiunge con un
+**ssh normale, con una shell** (porta 22): li esegue il `ptscry` di quel server e decide il suo monitor, come in locale
+(serve essere root, in `admin_root_groups` o in `admin_group` li'). Il front-end SSH e il login ristretto
+(`ForceCommand ptscry login`) li rifiutano per progetto: una chiave rubata a un amministratore non basta per amministrare
+ptscry dalla rete. `totp-init` e il servizio systemd restano locali. La GUI usa la stessa strada (Gestione ptscry).
 
 Opzioni: `-H [utente@]host[:porta]` (porta 2222 se omessa; oppure `server =` in `client.conf`, oppure `PTSCRY_SERVER`),
 `-i chiave`, `-c certificato`, `-F SHA256:...` (impronta della chiave del server). Un esempio completo di `client.conf`
@@ -495,7 +502,8 @@ l'account `ptscry-fe` e la chiave host, mette `frontend = yes` in `[global]` (la
 di sostituire la vecchia, che resta come `.bak`), ricarica il monitor e dice quale porta aprire nel firewall. Il messaggio
 "connection refused" / "actively refused" nel client significa proprio che il front-end non e' attivo (o la porta e' un'altra).
 
-**Senza sudo, per gli amministratori: `ptscry admin setup`** (e ptscry-gui, Gestione ptscry → Amministrazione). I membri di
+**Senza sudo, per gli amministratori: `ptscry admin setup`** (e ptscry-gui, Gestione ptscry → Utenti e Chiavi, anche per
+un server remoto). I membri di
 `admin_group` fanno le stesse operazioni su utenti e chiavi: `ptscry admin setup users add anna`, `ptscry admin setup keys add
 mario mario.pub`, ecc. Le esegue il monitor (root), una alla volta, e ognuna finisce nell'audit (`admin_setup`, con chi l'ha
 chiesta, gli argomenti e, per le chiavi, le impronte). Il file della chiave lo legge il client, con i permessi di chi lo lancia:
@@ -723,6 +731,25 @@ corso (si riprova dopo qualche secondo) o se lo stato non puo' stare in un files
 `ptscry admin reexec` aspetta l'esito (al massimo 60 secondi) ed esce con **0** quando il monitor gira con il nuovo
 programma (`monitor re-executed: now VERSIONE`), con **1** e il motivo quando la sostituzione e' rifiutata o non si
 completa (il monitor resta quello di prima). Un utente che non e' amministratore riceve il motivo del rifiuto.
+
+### 8.3 Disinstallare tutto
+
+Il server si toglie da root; **il monitor si ferma e tutte le sessioni aperte, di tutti gli utenti, finiscono**.
+
+```
+sudo ./install.sh --uninstall-server           # programma, servizio, pagine di manuale; configurazione e gruppi restano
+sudo ./install.sh --uninstall-server --purge   # anche /etc/ptscry (chiavi del front-end, segreti TOTP), i gruppi
+                                               # ptscry e ptscry-admins, l'account ptscry-fe, i file PAM, sysctl, logrotate
+sudo ./install.sh --system --uninstall         # la GUI installata per tutti
+./install.sh --uninstall                       # la GUI, il client e le sessioni personali dell'utente
+```
+
+Oppure `./install.sh` senza opzioni: la procedura guidata ha "rimuovere il server di sistema e il monitor" e "rimuovere
+tutto" (chiede conferma e se fare anche il purge). Un server installato con il pacchetto si toglie con il gestore dei
+pacchetti (`sudo apt remove ptscry`, `apt purge` per la configurazione; `sudo dnf remove ptscry`): `install.sh` lo dice
+e non lo tocca. **L'audit e le registrazioni in `/var/log/ptscry` non vengono mai cancellati**: sono prove, si
+conservano per il periodo deciso (6.4) e poi si tolgono a mano (`sudo rm -rf /var/log/ptscry`). Con FreeIPA i gruppi
+creati in IPA restano: si tolgono con `ipa group-del`. Le impostazioni degli utenti (`~/.config/ptscry`) non si toccano.
 
 ### 8.1 Passando alla 0.3.0 (sessioni PAM)
 `make install` crea `/etc/pam.d/ptscry` se manca (modelli in `contrib/pam.d/`, per Debian o RHEL). Con FreeIPA

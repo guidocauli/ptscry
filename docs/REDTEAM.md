@@ -93,6 +93,9 @@ Test di regressione: `tests/e2e_redteam.py` (R1, R2, R3 nella forma decisa, R5 e
 - Il client a riga di comando (`ptscry attach`, `ptscry -H`) passa l'output della sessione al terminale locale come
   fa ssh: un server ostile può usare le funzioni del terminale locale (es. scrivere negli appunti con OSC 52, se il
   terminale lo consente). La GUI e la TUI non hanno questo problema (emulano).
+- **Amministrazione remota** (dalla 0.7.5): la GUI e `ptscry -H` mandano `admin`, `check`, `config`, `audit-verify` via
+  SSH. Passano solo con un ssh normale (chi entra ha gia' una shell: niente di nuovo) e decide il monitor remoto; il
+  front-end e `ptscry login` continuano a rifiutarli (`tests/e2e_remote_admin.py`, `tests/e2e_frontend.py`).
 - Una disposizione caricata a mano dal dialogo può aprire pannelli su altri profili con lo stesso nome: è un'azione
   della persona, non del server.
 - Tempi di risposta del front-end per utenti esistenti/inesistenti non misurati con precisione statistica.

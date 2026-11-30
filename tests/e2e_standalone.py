@@ -187,6 +187,12 @@ try:
     time.sleep(1.5)
     r = run(["status", "j1"])
     check(r.returncode == 0 and "finished exit=7" in r.stdout, "status shows the finished job and its exit code")
+    # the host survives SIGHUP/SIGPIPE but its sessions must not inherit them as ignored
+    sigf = os.path.join(TMP, "sigign")
+    run(["run", "-d", "-n", "sig", "sh", "-c", f"grep SigIgn /proc/$$/status > {sigf}"])
+    time.sleep(1)
+    ign = int(open(sigf).read().split()[1], 16) if os.path.exists(sigf) else -1
+    check(ign >= 0 and ign & ((1 << 0) | (1 << 12)) == 0, "sessions get SIGHUP and SIGPIPE at their default (%x)" % ign)
     r = run(["status", "-j", "j1"])
     check(json.loads(r.stdout)["exit_code"] == 7 and json.loads(r.stdout)["state"] == "finished", "status -j is JSON")
     r = run(["status", "nosuch"])

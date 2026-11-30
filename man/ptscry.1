@@ -218,6 +218,8 @@ comando e' rifiutato (codice 126).
 .TP
 .B \-H [\fIutente\fB@]\fIhost\fB[:\fIporta\fB] [\-i \fIchiave\fB] [\-c \fIcertificato\fB] [\-F SHA256:...] [\fIcomando\fB...]
 Esegue gli stessi comandi su un altro server tramite il suo front-end SSH (porta 2222). Senza comando: \fBnew \-A \-n main\fR.
+\fBadmin\fR, \fBcheck\fR, \fBconfig\fR e \fBaudit\-verify\fR passano solo con un ssh normale (con una shell): decide
+il monitor remoto; il front-end e \fBptscry login\fR li rifiutano.
 Usa ssh\-agent (anche chiavi FIDO2), chiede il codice TOTP, ricorda la chiave del server in \fIknown_hosts\fR e, se la
 rete cade, si ricollega alla sessione. Su macOS e Windows e' l'unica modalita' (senza \fB\-H\fR: \fBserver =\fR in
 \fBclient.conf\fR o \fBPTSCRY_SERVER\fR).

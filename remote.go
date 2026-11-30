@@ -162,6 +162,8 @@ func remoteMain(args []string) int {
 	if a := fs.Args(); len(a) > 0 && (a[0] == "notify" || a[0] == "send-keys" || a[0] == "layout") {
 		line, opIn, err = rclient.OpInput(a, os.Stdin)
 		tty, name = false, ""
+	} else if len(a) > 2 && a[0] == "admin" && a[len(a)-1] == "-" {
+		opIn = os.Stdin // "admin setup keys add USER -": the keys on the standard input
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ptscry:", err)

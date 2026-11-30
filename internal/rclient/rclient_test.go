@@ -4,6 +4,7 @@
 package rclient
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
@@ -13,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -124,7 +127,14 @@ func TestParseTargetAndCmdline(t *testing.T) {
 	if _, tty, n, _ := Cmdline([]string{"attach"}); !tty || n != "main" {
 		t.Error("attach default")
 	}
-	for _, bad := range [][]string{{"list;id"}, {"new", "$(x)"}, {"admin", "list"}, {"bash"}, {"new", "a b"}} {
+	// administration goes out (a plain ssh login runs it, the remote monitor
+	// decides; the front-end and "ptscry login" refuse it), local tools do not
+	for _, ok := range [][]string{{"admin", "list"}, {"admin", "setup", "keys", "add", "u", "-"}, {"check"}, {"config"}, {"audit-verify"}} {
+		if l, tty, _, err := Cmdline(ok); err != nil || tty || l != "ptscry "+strings.Join(ok, " ") {
+			t.Errorf("%q: %q %v %v", ok, l, tty, err)
+		}
+	}
+	for _, bad := range [][]string{{"list;id"}, {"new", "$(x)"}, {"admin", "list;id"}, {"totp-init", "u"}, {"monitor"}, {"host"}, {"setup"}, {"bash"}, {"new", "a b"}} {
 		if _, _, _, err := Cmdline(bad); err == nil {
 			t.Errorf("%q must be refused", bad)
 		}
@@ -207,5 +217,26 @@ func TestDefaultKeySigners(t *testing.T) {
 	}
 	if got := defaultKeySigners(nil); len(got) != 1 {
 		t.Fatalf("default key not found: %d", len(got))
+	}
+}
+
+// One buffer for stdout and stderr: the session copies both at once and
+// nothing may be lost (a bare bytes.Buffer loses a whole stream in ReadFrom).
+func TestSerializedSharedBuffer(t *testing.T) {
+	for round := 0; round < 50; round++ {
+		var out bytes.Buffer
+		o, e := serialized(&out, &out)
+		var wg sync.WaitGroup
+		for _, w := range []io.Writer{o, e} {
+			wg.Add(1)
+			go func(w io.Writer) {
+				defer wg.Done()
+				_, _ = io.Copy(w, io.LimitReader(strings.NewReader(strings.Repeat("x", 100000)), 100000))
+			}(w)
+		}
+		wg.Wait()
+		if out.Len() != 200000 {
+			t.Fatalf("round %d: %d bytes, want 200000", round, out.Len())
+		}
 	}
 }

@@ -84,7 +84,7 @@ Ogni pacchetto contiene l'installatore e le icone (l'icona e' anche dentro `ptsc
 
 Lanciato in un terminale senza opzioni, `./install.sh` e' una **procedura guidata**: mostra cosa c'e' sul computer (ptscry
 per te, server di sistema, versione del pacchetto) e chiede cosa fare (per me; per tutti con il server; solo il server;
-disinstallare), poi, per un server nuovo, propone `ptscry setup` e l'avvio del servizio, e chiude con i prossimi passi.
+disinstallare per me; rimuovere il server di sistema e il monitor; rimuovere tutto), poi, per un server nuovo, propone `ptscry setup` e l'avvio del servizio, e chiude con i prossimi passi.
 Con le opzioni (o `--no-wizard`) non chiede nulla.
 
 L'installazione per l'utente non esce dalla home: il `ptscry` delle sessioni senza server e' quello in `~/.local/bin`; se
@@ -95,7 +95,8 @@ prima, e passa il monitor alla nuova versione senza chiudere le sessioni (`ptscr
 anche dove non c'e', `--no-server` lo lascia stare. `--uninstall` per l'utente toglie tutti i programmi ptscry da
 `~/.local/bin`.
 
-Disinstallare: `./install.sh --uninstall [--user|--system]`, `install.bat -Uninstall [-System]`, oppure da "App e funzionalita'" di Windows.
+Disinstallare: `./install.sh --uninstall [--user|--system]` (il server: `sudo ./install.sh --uninstall-server [--purge]`,
+che ferma il monitor e chiude tutte le sessioni; audit e registrazioni restano, MANUALE.md 8.3), `install.bat -Uninstall [-System]`, oppure da "App e funzionalita'" di Windows.
 Le impostazioni dell'utente non vengono mai toccate. Su Linux `--prefix DIR` sceglie un'altra destinazione; su Windows
 `-AddToPath` mette la cartella nel PATH. Il comando `ptscry` usato dal profilo "senza server" resta accanto a `ptscry-gui`, in
 una cartella privata, e non sostituisce un `ptscry` che hai gia' nel PATH.
@@ -344,11 +345,18 @@ il server su cui agire (questo computer o un server ptscry; parte da quello sele
 sotto, le schede che valgono per quel server (le altre non compaiono). Ogni scheda è una **tabella** con le azioni sulla
 riga e pochi pulsanti sopra; quello che un'azione deve sapere si chiede in un piccolo modulo.
 
+**Server remoti.** Su un server ptscry remoto valgono le stesse schede: le sessioni (tue e, se sei amministratore li',
+di tutti), utenti, chiavi, verifiche e Sostituisci il monitor passano via SSH con le credenziali del profilo, e decide il
+monitor remoto, come se lavorassi su quel computer. L'amministrazione (`admin`, `check`, `config`, `audit-verify`)
+funziona solo se il profilo entra con un **ssh normale, con una shell**: il front-end SSH di ptscry e il login ristretto
+(`ForceCommand ptscry login`) la rifiutano per progetto (chi ruba la chiave di un amministratore non amministra ptscry
+dalla rete) e la GUI lo dice. Il TOTP (segreti scritti da root) e il servizio systemd restano solo per questo computer.
+
 | Scheda | Tabella e azioni | Dove vale |
 |---|---|---|
-| Sessioni | sessione, stato, cartella; sulla riga **Stato**, **Risultato** (di un job), **Congela/Scongela**, **Termina**. Sopra: **+ Nuova sessione**, **Esegui un job** (nome e comando in un modulo). Sul server locale **Le mie / Di tutti**: tutte le sessioni del computer (utente, sessione, collegati, creata, comando) con **Termina** e **Ferma l'host** dell'utente | ovunque; *Di tutti* con root, `admin_root_groups` o `admin_group` |
-| Utenti | utente, ruolo, numero di chiavi, note; sulla riga **Chiavi** (apre la scheda Chiavi su di lui), **Rendi/Togli admin**, **TOTP** (nuovo segreto), **Verifica** (`check -u`), **Togli**. Sopra: **+ Aggiungi utente** (con "anche amministratore") | server locale |
-| Chiavi | l'utente in alto; #, tipo, impronta, commento; **Rimuovi** sulla riga. Sopra: **+ Da file .pub** (letto qui), **+ Incolla** (una riga di authorized_keys), **+ Dal suo ~/.ssh/authorized_keys** | server locale |
+| Sessioni | sessione, stato, cartella; sulla riga **Apri** (in una scheda), **Stato**, **Risultato** (di un job), **Congela/Scongela**, **Termina**. Sopra: **+ Nuova sessione** (con "Aprila subito in una scheda"), **Esegui un job** (nome e comando in un modulo). Con un monitor (locale o remoto) **Le mie / Di tutti**: tutte le sessioni del server (utente, sessione, collegati, creata, comando) con **Termina** e **Ferma l'host** dell'utente | ovunque; *Di tutti* con root, `admin_root_groups` o `admin_group` |
+| Utenti | utente, ruolo, numero di chiavi, note; sulla riga **Chiavi** (apre la scheda Chiavi su di lui), **Rendi/Togli admin**, **TOTP** (nuovo segreto), **Verifica** (`check -u`), **Togli**. Sopra: **+ Aggiungi utente** (con "anche amministratore") | server locale o remoto (TOTP solo locale) |
+| Chiavi | l'utente in alto; #, tipo, impronta, commento; **Rimuovi** sulla riga. Sopra: **+ Da file .pub** (letto qui), **+ Incolla** (una riga di authorized_keys), **+ Dal suo ~/.ssh/authorized_keys** | server locale o remoto |
 | Sistema | riquadri: **Controlli** (Verifica l'installazione, Configurazione in uso, Verifica l'audit), **Host** (Avvia, Ferma), **Monitor** (Sostituisci il monitor: `admin reexec`), **Servizio ptscry-monitor** (Stato, Avvia, Rileggi la configurazione, Riavvia, Ferma; senza root con `pkexec`) | ognuno dove ha senso |
 
 Utenti e chiavi passano da `ptscry admin setup` senza sudo (MANUALE.md, "Senza sudo, per gli amministratori").

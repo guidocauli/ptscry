@@ -24,6 +24,13 @@
 #   --uninstall  remove: --user removes every ptscry program from ~/.local/bin;
 #                --system leaves the server (the settings in ~/.config/ptscry
 #                are never touched)
+#   --uninstall-server  Linux, as root: stop the monitor (every session ends) and
+#                remove the server: its program, service, man pages; the
+#                configuration and the groups stay, unless --purge
+#   --purge      with --uninstall-server: also /etc/ptscry, the groups ptscry and
+#                ptscry-admins, the front-end account, the PAM, sysctl and
+#                logrotate files. The audit logs and recordings in /var/log/ptscry
+#                are never removed (they are evidence): the installer says how
 #   --wizard     the guided installation even with other options or no terminal
 #   --no-wizard  no questions: what the options say
 #   -h           this help
@@ -42,6 +49,8 @@ UNINST=0
 SERVER=ask
 SERVER_PATH=""
 WIZARD=auto
+UNSRV=0
+PURGE=0
 NARGS=$#
 
 usage() { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -58,6 +67,8 @@ while [ $# -gt 0 ]; do
     --no-server) SERVER=no ;;
     --server-only) SERVER=only ;;
     --server-path) shift; [ $# -gt 0 ] || fail "--server-path needs a file"; SERVER_PATH=$1 ;;
+    --uninstall-server) UNSRV=1 ;;
+    --purge) PURGE=1 ;;
     --wizard) WIZARD=yes ;;
     --no-wizard) WIZARD=no ;;
     -h|--help) usage; exit 0 ;;
@@ -208,6 +219,7 @@ DESK
 linux_uninstall() {
   linux_dirs
   say "removing ($MODE) from $BASE"
+  if [ "$MODE" = system ] && sp=$(server_path) && [ -e "$sp" ]; then say "note: the ptscry server ($sp) stays: to remove it too: ./install.sh --uninstall-server [--purge]"; fi
   local x
   if [ "$MODE" = user ]; then
     # every ptscry program in ~/.local/bin, files or links, and the old directory
@@ -342,6 +354,71 @@ user_server_note() {
       say "note: the ptscry server of this computer ($path) is ${old:-of an unknown version}: to update it to $new, as root: sudo ./install.sh --server-only"
     fi
   fi
+}
+
+# server_sessions: how many sessions the running monitor has ("" = unknown)
+server_sessions() {
+  local p=$1 out
+  [ -n "$p" ] && [ -x "$p" ] || return 0
+  out=$("$p" admin list 2>/dev/null) || return 0
+  case "$out" in "no sessions"*) echo 0 ;; *) printf '%s\n' "$out" | sed 1d | grep -c . || true ;; esac
+}
+
+# server_uninstall: as root. Stops the monitor (the sessions end: fail closed)
+# and removes what the installer or "make install" put in place. A packaged
+# server (deb/rpm) is removed with its package manager instead.
+server_uninstall() {
+  [ "$(id -u)" = 0 ] || fail "removing the server needs root"
+  local path n u fe f q g pkg=""
+  path=$SERVER_PATH
+  case "$path" in /*) ;; *) path=$(server_path || true) ;; esac
+  if [ -n "$path" ] && [ -e "$path" ]; then
+    if command -v dpkg >/dev/null 2>&1 && dpkg -S "$path" >/dev/null 2>&1; then pkg=$(dpkg -S "$path" 2>/dev/null | cut -d: -f1 | head -n1)
+    elif command -v rpm >/dev/null 2>&1 && rpm -qf "$path" >/dev/null 2>&1; then pkg=$(rpm -qf --qf '%{NAME}' "$path" 2>/dev/null); fi
+  fi
+  if [ -n "$pkg" ]; then
+    say "the server comes from the package $pkg: remove it with the package manager"
+    if command -v apt-get >/dev/null 2>&1; then say "  sudo apt remove $pkg   (apt purge $pkg: also the configuration)"; else say "  sudo dnf remove $pkg"; fi
+    return 1
+  fi
+  n=$(server_sessions "${path:-}")
+  case "$n" in ""|0) ;; *) say "server: the monitor has $n open session(s): they end now" ;; esac
+  if command -v systemctl >/dev/null 2>&1 && systemctl cat ptscry-monitor >/dev/null 2>&1; then
+    systemctl disable --now ptscry-monitor >/dev/null 2>&1 || true
+    say "server: service ptscry-monitor stopped and disabled"
+  fi
+  # without systemd (or started by hand): the monitor processes of root
+  for q in /proc/[0-9]*; do
+    [ "$(stat -c %u "$q" 2>/dev/null)" = 0 ] || continue
+    case "$(tr '\0' ' ' 2>/dev/null < "$q/cmdline")" in "ptscry monitor"*|*"/ptscry monitor"*) kill -TERM "${q#/proc/}" 2>/dev/null || true ;; esac
+  done
+  u=/etc/systemd/system/ptscry-monitor.service
+  if [ -f "$u" ] && grep -q "ptscry monitor" "$u"; then rm -f "$u"; say "server: removed $u"; fi
+  command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
+  if [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; }; then rm -f "$path"; say "server: removed $path"; fi
+  if [ -L /usr/bin/ptscry ] && { [ ! -e /usr/bin/ptscry ] || [ "$(readlink /usr/bin/ptscry)" = "${path:-/usr/local/bin/ptscry}" ]; }; then rm -f /usr/bin/ptscry; fi
+  rm -f /usr/local/share/man/man1/ptscry.1 /usr/local/share/man/man1/ptscry-tui.1 /usr/local/share/man/man5/ptscry.conf.5
+  if [ -f /etc/tmpfiles.d/ptscry.conf ] && grep -q ptscry /etc/tmpfiles.d/ptscry.conf; then rm -f /etc/tmpfiles.d/ptscry.conf; fi
+  rm -f /run/ptscry/monitor.sock 2>/dev/null || true
+  if [ "$PURGE" = 1 ]; then
+    fe=$(sed -n 's/^[[:space:]]*frontend_user[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p' /etc/ptscry/ptscry.conf 2>/dev/null | head -n1)
+    fe=${fe:-ptscry-fe}
+    if getent passwd "$fe" 2>/dev/null | grep -q "ptscry ssh front-end"; then userdel "$fe" 2>/dev/null && say "server: removed the front-end account $fe"; fi
+    if [ -d /etc/ptscry ]; then rm -rf /etc/ptscry; say "server: removed /etc/ptscry (configuration, front-end keys, TOTP secrets)"; fi
+    for g in ptscry-admins ptscry; do
+      if getent group "$g" >/dev/null 2>&1 && groupdel "$g" 2>/dev/null; then say "server: removed the group $g"; fi
+    done
+    for f in /etc/pam.d/ptscry /etc/logrotate.d/ptscry /etc/sysctl.d/60-ptscry.conf; do
+      if [ -f "$f" ] && grep -q -i ptscry "$f"; then rm -f "$f"; say "server: removed $f"; fi
+    done
+  else
+    say "server: kept /etc/ptscry and the groups ptscry, ptscry-admins (--purge removes them too)"
+  fi
+  if [ -d /var/log/ptscry ]; then
+    say "server: the audit log and the recordings stay in /var/log/ptscry (evidence: keep them as your retention policy says; then: rm -rf /var/log/ptscry)"
+  fi
+  rmdir /run/ptscry 2>/dev/null || true
+  say "server removed"
 }
 
 # path_note: the ptscry found first in the PATH, if it is not this version.
@@ -482,6 +559,11 @@ wizard_state() { # the state of this computer, in words
     systemctl is-active --quiet ptscry-monitor 2>/dev/null && WZ_ACTIVE=yes
     systemctl is-enabled --quiet ptscry-monitor 2>/dev/null && WZ_ENABLED=yes
   fi
+  # started by hand or without systemd: its socket answers
+  # (a refusal also proves that it is running)
+  if [ "$WZ_ACTIVE" = no ] && [ -S /run/ptscry/monitor.sock ] && [ -n "$WZ_SRVV" ]; then
+    case "$("$WZ_SRV" admin list 2>&1)" in *"not running"*|*"cannot reach"*) ;; *) WZ_ACTIVE=yes ;; esac
+  fi
   return 0
 }
 
@@ -512,10 +594,12 @@ wizard() {
     2) installare o aggiornare per tutti gli utenti, con il server di sistema (sudo)
     3) solo il server di sistema: installarlo o aggiornarlo (sudo)
     4) disinstallare quello che ho installato per me
-    5) uscire
+    5) rimuovere il server di sistema e il monitor (sudo; le sessioni aperte finiscono)
+    6) rimuovere tutto: per me, per tutti e il server (sudo)
+    7) uscire
 TXT
   printf '  Scelta [1]: ' > /dev/tty
-  read -r choice < /dev/tty || choice=5
+  read -r choice < /dev/tty || choice=7
   echo > /dev/tty
   case "${choice:-1}" in
     1)
@@ -530,6 +614,17 @@ TXT
     2) as_root "$self" --system --server --no-wizard || return 1 ;;
     3) as_root "$self" --server-only ${WZ_SRV:+--server-path "$WZ_SRV"} || return 1 ;;
     4) MODE=user; linux_uninstall; return 0 ;;
+    5|6)
+      local pg=""
+      [ "$WZ_ACTIVE" = yes ] && echo "  Il monitor e' attivo: rimuoverlo chiude TUTTE le sessioni aperte, di tutti gli utenti." > /dev/tty
+      if ! ask_yn "  Rimuovere il server di sistema?" N; then echo "  Nessuna modifica." > /dev/tty; return 0; fi
+      if ask_yn "  Anche configurazione, chiavi del front-end, segreti TOTP e gruppi (purge)? Audit e registrazioni restano comunque." N; then pg=--purge; fi
+      as_root "$self" --uninstall-server $pg ${WZ_SRV:+--server-path "$WZ_SRV"} --no-wizard || true
+      if [ "$choice" = 6 ]; then
+        as_root "$self" --system --uninstall --no-wizard || true
+        MODE=user; linux_uninstall
+      fi
+      return 0 ;;
     *) echo "  Nessuna modifica." > /dev/tty; return 0 ;;
   esac
   # the server: first start and configuration
@@ -562,6 +657,11 @@ TXT
   } > /dev/tty
 }
 
+if [ "$UNSRV" = 1 ]; then
+  [ "$OS" = Linux ] || fail "the server exists only on Linux"
+  server_uninstall
+  exit $?
+fi
 if [ "$SERVER" = only ]; then
   [ "$OS" = Linux ] || fail "the server exists only on Linux"
   server_install

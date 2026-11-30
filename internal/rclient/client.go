@@ -105,8 +105,12 @@ func Cmdline(args []string) (line string, tty bool, name string, err error) {
 	switch args[0] {
 	case "new", "attach", "run", "wait", "list", "status", "kill", "freeze", "thaw", "stop",
 		"rename", "notify", "send-keys", "layout":
+	case "admin", "check", "config", "audit-verify":
+		// administration: only over a plain ssh login (a shell); the
+		// front-end and "ptscry login" refuse it, and the remote monitor
+		// decides who is an administrator, as on that computer
 	default:
-		return "", false, "", fmt.Errorf("%q is not available remotely (new, attach, run, wait, list, status, kill, freeze, thaw, stop, rename, notify, send-keys, layout)", args[0])
+		return "", false, "", fmt.Errorf("%q is not available remotely (new, attach, run, wait, list, status, kill, freeze, thaw, stop, rename, notify, send-keys, layout; admin, check, config, audit-verify only over a plain ssh login)", args[0])
 	}
 	line = ProgName + " " + strings.Join(args, " ")
 	switch args[0] {
@@ -302,11 +306,37 @@ func Run(cl *ssh.Client, line string, stdout, stderr io.Writer) (Result, error) 
 		return Result{}, err
 	}
 	defer s.Close()
-	s.Stdout, s.Stderr = stdout, stderr
+	s.Stdout, s.Stderr = serialized(stdout, stderr)
 	if err := s.Start(line); err != nil {
 		return Result{}, err
 	}
 	return result(s.Wait()), nil
+}
+
+// serialized wraps the two writers so that they are never written at the
+// same time: the session copies stdout and stderr in two goroutines, and one
+// buffer given for both (a bytes.Buffer, whose ReadFrom fills its own slice)
+// would lose what one of them wrote.
+func serialized(stdout, stderr io.Writer) (io.Writer, io.Writer) {
+	mu := &sync.Mutex{}
+	wrap := func(w io.Writer) io.Writer {
+		if w == nil {
+			return nil
+		}
+		return lockedWriter{mu, w}
+	}
+	return wrap(stdout), wrap(stderr)
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // Term is a command running on a remote terminal (a session).

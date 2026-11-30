@@ -138,7 +138,7 @@ func cmdHost(args []string) error {
 	a.log("host_start", fields{"pid": os.Getpid(), "lifecycle": cfg.Lifecycle,
 		"socket": sockPath, "version": progVersion, "mode": "standalone"})
 
-	signal.Ignore(syscall.SIGHUP)
+	discardSignals(syscall.SIGHUP, syscall.SIGPIPE)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
@@ -803,4 +803,17 @@ func (h *host) drainClients() {
 	for i := 0; i < 300 && h.active.Load() > 0; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// discardSignals makes the host survive these signals without ignoring them:
+// an ignored signal (signal.Ignore) stays ignored in every program the host
+// starts, so its sessions would not end on a hangup and pipelines in them
+// would not stop on SIGPIPE. A caught one is reset to the default by exec.
+func discardSignals(sigs ...os.Signal) {
+	c := make(chan os.Signal, 4)
+	signal.Notify(c, sigs...)
+	go func() {
+		for range c {
+		}
+	}()
 }
