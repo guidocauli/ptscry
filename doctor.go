@@ -508,6 +508,11 @@ func checkFrontend(d *doctor, g config) {
 	if !g.Frontend {
 		return
 	}
+	if g.FrontendCAKeys != "none" {
+		if _, err := os.Lstat(g.FrontendCAKeys); errors.Is(err, os.ErrNotExist) {
+			d.info("frontend_ca_keys " + g.FrontendCAKeys + " does not exist: no certificates are accepted, only the keys in frontend_authorized_keys_dir (frontend_ca_keys = none says it explicitly)")
+		}
+	}
 	if in, _, err := buildFeInit(g); err != nil {
 		d.badErr("A.8.20", "front-end: ", err)
 	} else {

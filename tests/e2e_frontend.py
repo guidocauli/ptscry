@@ -497,6 +497,17 @@ try:
         if "EOF" in r.stdout or "reset" in r.stdout or "refused" in r.stdout: refused += 1
     check(refused >= 5, f"connection rate limit per address kicks in ({refused}/30 dropped)")
 
+    print("== front-end without a CA file (only plain keys)")
+    write_conf(f"frontend_ca_keys = {KD}/no-such-ca.pub")
+    r = sh(BIN, "monitor", "-t", "-c", CONF, env=ENV)
+    check(r.returncode == 0, "a missing frontend_ca_keys file is not an error (no certificates): " + (r.stdout + r.stderr).strip()[-200:])
+    r = sh(BIN, "admin", "reexec", env=ENV, timeout=90)
+    check(r.returncode == 0 and "re-executed" in r.stdout, "re-exec works without the CA file " + r.stderr.strip()[-200:])
+    r = sh("setpriv", "--reuid=pt_alice", "--regid=pt_alice", "--init-groups", BIN, "check", "-c", CONF, env=ENV)
+    out = r.stdout
+    check("CRIT  A.8.20" not in out and "no certificates are accepted" in out, "check: no CA file is an INFO; files only root reads are not CRIT for a user " + out[-1500:])
+    write_conf(); os.kill(mon.pid, signal.SIGHUP); time.sleep(2)
+
     print("== monitor failure closes the front-end too")
     os.kill(mon.pid, signal.SIGKILL); mon.wait()
     time.sleep(1.5)

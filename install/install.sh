@@ -34,6 +34,7 @@ MODE=""
 PREFIX=""
 UNINST=0
 SERVER=ask
+SERVER_PATH=""
 
 usage() { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 say()  { printf '==> %s\n' "$*"; }
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
     --server) SERVER=yes ;;
     --no-server) SERVER=no ;;
     --server-only) SERVER=only ;;
+    --server-path) shift; [ $# -gt 0 ] || fail "--server-path needs a file"; SERVER_PATH=$1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -218,7 +220,7 @@ server_path() {
   return 1
 }
 
-version_of() { "$1" version 2>/dev/null | sed -n 's/.* v\([0-9][0-9.]*[^ ]*\) .*/\1/p' | head -n1; }
+version_of() { { "$1" version 2>&1 || true; } | sed -n 's/.* v\([0-9][0-9.]*[^ ]*\) .*/\1/p' | sed -n 1p; }
 
 # server_install: as root. Replaces the server's program (or installs it in
 # /usr/local/bin with its unit, never enabled nor started), then moves the
@@ -227,14 +229,16 @@ server_install() {
   local cli path old new running f
   cli=$(find_file ptscry) || fail "ptscry not found next to this script"
   new=$(version_of "$cli")
-  path=$(server_path || true)
+  path=$SERVER_PATH
+  case "$path" in /*) ;; *) path=$(server_path || true) ;; esac
   running=0
   command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ptscry-monitor 2>/dev/null && running=1
   # without systemd: a monitor that answers
   if [ "$running" = 0 ] && [ -n "$path" ] && [ -x "$path" ] && "$path" admin list >/dev/null 2>&1; then running=1; fi
-  if [ -n "$path" ] && [ -x "$path" ]; then
+  old=""
+  if [ -n "$path" ] && [ -e "$path" ]; then
     old=$(version_of "$path")
-    say "server: $path ${old:-?} -> $new"
+    say "server: $path ${old:-(version unknown)} -> $new"
     if command -v dpkg >/dev/null 2>&1 && dpkg -S "$path" >/dev/null 2>&1; then
       say "note: $path belongs to a package; the next upgrade of that package will replace it again"
     elif command -v rpm >/dev/null 2>&1 && rpm -qf "$path" >/dev/null 2>&1; then
@@ -305,7 +309,7 @@ server_step() {
   new=$(version_of "$cli")
   path=$(server_path || true)
   old=""
-  [ -n "$path" ] && [ -x "$path" ] && old=$(version_of "$path")
+  [ -n "$path" ] && [ -e "$path" ] && old=$(version_of "$path")
   if [ "$SERVER" = ask ]; then
     if [ -z "$path" ]; then
       say "note: no ptscry server on this computer (the GUI works without it); to install it too: ./install.sh --server"
@@ -319,7 +323,7 @@ server_step() {
       say "note: the ptscry server here is ${old:-?}, this package is $new: to update it too: ./install.sh --server"
       return 0
     fi
-    printf '==> the ptscry server of this computer (%s) is %s; update it to %s too? [Y/n] ' "$path" "${old:-?}" "$new"
+    printf '==> the ptscry server of this computer (%s) is %s; update it to %s too? [Y/n] ' "$path" "${old:-of an unknown version}" "$new"
     local a=""; read -r a || true
     case "$a" in n|N|no|NO) say "server left at ${old:-?}"; return 0 ;; esac
   fi
@@ -327,7 +331,7 @@ server_step() {
     server_install
   elif command -v sudo >/dev/null 2>&1; then
     say "server: root is needed (sudo)"
-    sudo "$HERE/$(basename "$0")" --server-only
+    sudo "$HERE/$(basename "$0")" --server-only ${path:+--server-path "$path"}
   else
     fail "updating the server needs root: run \"$HERE/$(basename "$0") --server-only\" as root"
   fi

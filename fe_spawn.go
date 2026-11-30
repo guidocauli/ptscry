@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strconv"
@@ -72,11 +73,11 @@ func buildFeInit(g config) (*feInit, *identity, error) {
 	}
 	hk, err := readRootFile(g.FrontendHostKey, 16<<10, true)
 	if err != nil {
-		return nil, nil, fmt.Errorf("frontend_host_key: %v", err)
+		return nil, nil, fmt.Errorf("frontend_host_key: %w", err)
 	}
 	signer, err := ssh.ParsePrivateKey(hk)
 	if err != nil {
-		return nil, nil, fmt.Errorf("frontend_host_key: %v", err)
+		return nil, nil, fmt.Errorf("frontend_host_key: %w", err)
 	}
 	if signer.PublicKey().Type() != ssh.KeyAlgoED25519 {
 		return nil, nil, errors.New("frontend_host_key must be an ed25519 key")
@@ -84,8 +85,13 @@ func buildFeInit(g config) (*feInit, *identity, error) {
 	in.HostKey = string(hk)
 	if g.FrontendCAKeys != "none" {
 		raw, err := readRootFile(g.FrontendCAKeys, 64<<10, false)
+		if errors.Is(err, fs.ErrNotExist) {
+			// no CA file (the default path, with only plain keys in use): no
+			// certificates are accepted; "ptscry check" says so
+			raw, err = nil, nil
+		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("frontend_ca_keys: %v", err)
+			return nil, nil, fmt.Errorf("frontend_ca_keys: %w", err)
 		}
 		for _, ln := range strings.Split(string(raw), "\n") {
 			ln = strings.TrimSpace(ln)
@@ -93,7 +99,7 @@ func buildFeInit(g config) (*feInit, *identity, error) {
 				continue
 			}
 			if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(ln)); err != nil {
-				return nil, nil, fmt.Errorf("frontend_ca_keys: %v", err)
+				return nil, nil, fmt.Errorf("frontend_ca_keys: %w", err)
 			}
 			in.CAKeys = append(in.CAKeys, ln)
 		}
@@ -103,7 +109,7 @@ func buildFeInit(g config) (*feInit, *identity, error) {
 	}
 	if g.FrontendKeysDir != "none" {
 		if err := checkTrusted(g.FrontendKeysDir, true); err != nil {
-			return nil, nil, fmt.Errorf("frontend_authorized_keys_dir: %v", err)
+			return nil, nil, fmt.Errorf("frontend_authorized_keys_dir: %w", err)
 		}
 	}
 	if g.FrontendTOTP {
@@ -111,7 +117,7 @@ func buildFeInit(g config) (*feInit, *identity, error) {
 			return nil, nil, errors.New("frontend_totp = yes needs frontend_totp_dir")
 		}
 		if err := checkTrusted(g.FrontendTOTPDir, true); err != nil {
-			return nil, nil, fmt.Errorf("frontend_totp_dir: %v", err)
+			return nil, nil, fmt.Errorf("frontend_totp_dir: %w", err)
 		}
 	}
 	return in, id, nil
