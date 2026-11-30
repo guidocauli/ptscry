@@ -222,8 +222,22 @@ try:
     check(fe_pid() == fe_before and len(find_events("frontend_start")) == starts_before, "the front-end process is not restarted by a re-exec")
     rs = [e for e in events() if e["event"] == "monitor_resumed"]
     check(bool(rs) and rs[-1]["front_end"] is True, "monitor_resumed reports the front-end it took over")
+
     r = cli("ptscry", "list", user="pt_ivan", cert=mkcert("pt_ivan", ident="r2"), totp=code_for("pt_ivan", 0))
     check("main" in r.stdout and "[exit=0]" in r.stdout, "new logins work after the re-exec")
+
+    print("== window size over ssh")
+    steps = ['1500:"stty size\\n"', '300:"\\x00resize40,120"', '700:"stty size\\n"']
+    # a burst while dragging the window edge: the last size must win
+    steps += ['5:"\\x00resize%d,%d"' % (20 + i, 60 + i) for i in range(30)]
+    steps += ['5:"\\x00resize33,99"', '900:"stty size\\n"', '600:"\\u0002d"']
+    a = [CLI, "run", "-addr", ADDR, "-user", "pt_ivan", "-key", f"{KD}/pt_ivan", "-cert", mkcert("pt_ivan", ident="ws"),
+         "-totp", code_for("pt_ivan", 1), "-pty", "-script", ";;".join(steps), "-tail", "1500", "--"]
+    r = subprocess.run(a, capture_output=True, text=True, timeout=60)
+    sizes = [l.strip() for l in r.stdout.replace("\r", "\n").split("\n") if l.strip() and l.strip().replace(" ", "").isdigit() and " " in l.strip()]
+    check("40 120" in sizes and sizes[-1:] == ["33 99"], f"window-change reaches the session, and the last of a burst wins ({sizes} {r.stdout[-300:]!r} {r.stderr[-300:]!r})")
+    as_user_kill = sh(BIN, "admin", "kill", "pt_ivan", "main", env=ENV); time.sleep(1)
+
 
     print("== second factor")
     c_dave = mkcert("pt_dave")

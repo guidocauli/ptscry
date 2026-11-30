@@ -159,7 +159,7 @@ func (fe *frontend) session(nch ssh.NewChannel, base *proxyInfo, noPTY bool) {
 	}
 	defer ch.Close()
 	st := &sessState{env: map[string]string{}, noPTYKey: noPTY}
-	resize := make(chan [2]uint16, 8)
+	resize := make(chan [2]uint16, 1)
 	closed := make(chan struct{})
 	var wg sync.WaitGroup
 	started := false
@@ -197,10 +197,7 @@ func (fe *frontend) session(nch ssh.NewChannel, base *proxyInfo, noPTY bool) {
 		case "window-change":
 			var w struct{ Cols, Rows, W, H uint32 }
 			if ssh.Unmarshal(r.Payload, &w) == nil && w.Rows > 0 && w.Cols > 0 && w.Rows <= 1000 && w.Cols <= 1000 {
-				select {
-				case resize <- [2]uint16{uint16(w.Rows), uint16(w.Cols)}:
-				default:
-				}
+				offerSize(resize, [2]uint16{uint16(w.Rows), uint16(w.Cols)})
 			}
 		case "shell", "exec":
 			if started {

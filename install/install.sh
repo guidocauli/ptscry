@@ -13,18 +13,27 @@
 #                         menu entry and icons in /usr/local/share
 #                  macOS: /Applications/ptscry-gui.app
 #   --prefix D   Linux: install under D instead of /usr/local or ~/.local
-#   --uninstall  remove (the settings in ~/.config/ptscry are never touched)
+#   --server     Linux: also install or update the ptscry server of this computer
+#                (as root; from --user it asks sudo). Without it the installer
+#                updates a server that is already there, asking first.
+#   --no-server  leave the server of this computer alone
+#   --server-only  only the server part (as root)
+#   --uninstall  remove (the settings in ~/.config/ptscry are never touched;
+#                the server is not removed)
 #   -h           this help
 #
 # "ptscry" (the command used by the "senza server" profile) is put next to
-# ptscry-gui, in the private directory, so it never replaces a ptscry you
-# already have in the PATH.
+# ptscry-gui, in the private directory. The server of this computer (the root
+# monitor) is a separate program: the installer replaces it with this version
+# (same path; keeping the sessions with "ptscry admin reexec"), so that the
+# GUI, the client and the server stay the same version.
 
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 MODE=""
 PREFIX=""
 UNINST=0
+SERVER=ask
 
 usage() { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 say()  { printf '==> %s\n' "$*"; }
@@ -36,11 +45,18 @@ while [ $# -gt 0 ]; do
     --system) MODE=system ;;
     --prefix) shift; [ $# -gt 0 ] || fail "--prefix needs a directory"; PREFIX=$1 ;;
     --uninstall) UNINST=1 ;;
+    --server) SERVER=yes ;;
+    --no-server) SERVER=no ;;
+    --server-only) SERVER=only ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
   shift
 done
+if [ "$SERVER" = only ]; then
+  [ "$(id -u)" = 0 ] || { printf 'install: --server-only needs root\n' >&2; exit 1; }
+  MODE=system
+fi
 if [ -z "$MODE" ]; then
   if [ "$(id -u)" = 0 ]; then MODE=system; else MODE=user; fi
 fi
@@ -180,6 +196,124 @@ linux_uninstall() {
   say "done (the settings in ~/.config/ptscry were left alone)"
 }
 
+# --------------------------------------------------------- Linux server ----
+# The program the monitor runs: the ExecStart of its unit, else the ptscry in
+# the PATH (root-owned), else nothing (no server here).
+server_path() {
+  local u l p
+  for u in /etc/systemd/system/ptscry-monitor.service /usr/lib/systemd/system/ptscry-monitor.service /lib/systemd/system/ptscry-monitor.service; do
+    [ -f "$u" ] || continue
+    l=$(sed -n 's/^ExecStart=[-@:+!]*\([^ ]*\).*/\1/p' "$u" | head -n1)
+    [ -n "$l" ] && { printf '%s\n' "$l"; return 0; }
+  done
+  p=$(command -v ptscry 2>/dev/null || true)
+  if [ -n "$p" ] && [ "$(stat -c %u "$p" 2>/dev/null)" = 0 ]; then printf '%s\n' "$p"; return 0; fi
+  return 1
+}
+
+version_of() { "$1" version 2>/dev/null | sed -n 's/.* v\([0-9][0-9.]*[^ ]*\) .*/\1/p' | head -n1; }
+
+# server_install: as root. Replaces the server's program (or installs it in
+# /usr/local/bin with its unit, never enabled nor started), then moves the
+# running monitor to it keeping the sessions.
+server_install() {
+  local cli path old new running f
+  cli=$(find_file ptscry) || fail "ptscry not found next to this script"
+  new=$(version_of "$cli")
+  path=$(server_path || true)
+  running=0
+  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ptscry-monitor 2>/dev/null && running=1
+  # without systemd: a monitor that answers
+  if [ "$running" = 0 ] && [ -n "$path" ] && [ -x "$path" ] && "$path" admin list >/dev/null 2>&1; then running=1; fi
+  if [ -n "$path" ] && [ -x "$path" ]; then
+    old=$(version_of "$path")
+    say "server: $path ${old:-?} -> $new"
+    if command -v dpkg >/dev/null 2>&1 && dpkg -S "$path" >/dev/null 2>&1; then
+      say "note: $path belongs to a package; the next upgrade of that package will replace it again"
+    elif command -v rpm >/dev/null 2>&1 && rpm -qf "$path" >/dev/null 2>&1; then
+      say "note: $path belongs to a package; the next upgrade of that package will replace it again (rpm -V will list it)"
+    fi
+  else
+    path=/usr/local/bin/ptscry
+    say "server: new installation in $path"
+  fi
+  # replace it in one step: a running monitor keeps the old program until the re-exec
+  install -o root -g root -m 0755 "$cli" "$path.new.$$" && mv -f "$path.new.$$" "$path"
+  if [ "$path" = /usr/local/bin/ptscry ] && [ ! -e /usr/bin/ptscry ]; then
+    ln -s /usr/local/bin/ptscry /usr/bin/ptscry  # RHEL: /usr/local/bin is not in sudo's PATH
+  fi
+  # what a first installation needs (never over existing files)
+  if [ ! -e /etc/systemd/system/ptscry-monitor.service ] && [ ! -e /usr/lib/systemd/system/ptscry-monitor.service ] && [ ! -e /lib/systemd/system/ptscry-monitor.service ]; then
+    if f=$(find_file ptscry-monitor.service); then
+      sed "s|/usr/local/bin/ptscry|$path|g" "$f" > /etc/systemd/system/ptscry-monitor.service
+      chmod 0644 /etc/systemd/system/ptscry-monitor.service
+      command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+  fi
+  install -d -m 0755 /etc/ptscry
+  if [ ! -e /etc/ptscry/ptscry.conf ] && f=$(find_file ptscry.conf.example); then install -m 0644 "$f" /etc/ptscry/ptscry.conf; fi
+  if [ ! -e /etc/tmpfiles.d/ptscry.conf ] && [ ! -e /usr/lib/tmpfiles.d/ptscry.conf ] && f=$(find_file ptscry.tmpfiles); then
+    install -m 0644 "$f" /etc/tmpfiles.d/ptscry.conf
+    command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create /etc/tmpfiles.d/ptscry.conf >/dev/null 2>&1 || true
+  fi
+  local g
+  for g in ptscry ptscry-admins; do getent group "$g" >/dev/null 2>&1 || groupadd -r "$g" || true; done
+  for f in ptscry.1 ptscry-tui.1; do
+    if m=$(find_file "$f"); then install -d -m 0755 /usr/local/share/man/man1; install -m 0644 "$m" "/usr/local/share/man/man1/$f"; fi
+  done
+  if m=$(find_file ptscry.conf.5); then install -d -m 0755 /usr/local/share/man/man5; install -m 0644 "$m" /usr/local/share/man/man5/ptscry.conf.5; fi
+  if [ "$running" = 1 ]; then
+    say "server: moving the running monitor to $new, keeping the sessions (ptscry admin reexec)"
+    if "$path" admin reexec; then
+      say "server: updated"
+    else
+      say "server: the monitor did not switch and keeps running ${old:-the old version} (see the message above); the sessions are untouched"
+      return 1
+    fi
+  elif [ -z "${old:-}" ]; then
+    say "server installed (not enabled): ptscry setup, then systemctl enable --now ptscry-monitor && ptscry check (man ptscry)"
+  else
+    say "server updated (the monitor is not running: systemctl start ptscry-monitor)"
+  fi
+}
+
+# server_step: after the GUI, the server of this computer (Linux).
+server_step() {
+  [ "$OS" = Linux ] || return 0
+  [ "$SERVER" = no ] && return 0
+  local path cli old new
+  cli=$(find_file ptscry) || return 0
+  new=$(version_of "$cli")
+  path=$(server_path || true)
+  old=""
+  [ -n "$path" ] && [ -x "$path" ] && old=$(version_of "$path")
+  if [ "$SERVER" = ask ]; then
+    if [ -z "$path" ]; then
+      say "note: no ptscry server on this computer (the GUI works without it); to install it too: ./install.sh --server"
+      return 0
+    fi
+    if [ "$old" = "$new" ]; then
+      say "server: $path is already $new"
+      return 0
+    fi
+    if [ ! -t 0 ]; then
+      say "note: the ptscry server here is ${old:-?}, this package is $new: to update it too: ./install.sh --server"
+      return 0
+    fi
+    printf '==> the ptscry server of this computer (%s) is %s; update it to %s too? [Y/n] ' "$path" "${old:-?}" "$new"
+    local a=""; read -r a || true
+    case "$a" in n|N|no|NO) say "server left at ${old:-?}"; return 0 ;; esac
+  fi
+  if [ "$(id -u)" = 0 ]; then
+    server_install
+  elif command -v sudo >/dev/null 2>&1; then
+    say "server: root is needed (sudo)"
+    sudo "$HERE/$(basename "$0")" --server-only
+  else
+    fail "updating the server needs root: run \"$HERE/$(basename "$0") --server-only\" as root"
+  fi
+}
+
 # ---------------------------------------------------------------- macOS ----
 mac_app() {
   if [ -n "$PREFIX" ]; then APPDIR=$PREFIX
@@ -233,8 +367,13 @@ mac_uninstall() {
   say "done (the settings in ~/.config/ptscry were left alone)"
 }
 
+if [ "$SERVER" = only ]; then
+  [ "$OS" = Linux ] || fail "the server exists only on Linux"
+  server_install
+  exit $?
+fi
 case "$OS" in
-  Linux)  if [ $UNINST = 1 ]; then linux_uninstall; else linux_install; fi ;;
+  Linux)  if [ $UNINST = 1 ]; then linux_uninstall; else linux_install; server_step; fi ;;
   Darwin) if [ $UNINST = 1 ]; then mac_uninstall; else mac_install; fi ;;
   *) fail "unsupported system: $OS (on Windows use install.bat)" ;;
 esac

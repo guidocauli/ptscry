@@ -78,6 +78,11 @@ Ogni pacchetto contiene l'installatore e le icone (l'icona e' anche dentro `ptsc
 | macOS | `./install.sh` (crea `~/Applications/ptscry-gui.app`) | `sudo ./install.sh --system` (`/Applications`) |
 | Windows | doppio clic su `install.bat` (in `%LOCALAPPDATA%\Programs\ptscry-gui`, menu Start dell'utente) | `install.bat -System` (chiede i privilegi di amministratore; `Program Files`, menu Start di tutti) |
 
+Su Linux `install.sh` pensa anche al **server ptscry** di questo computer: se ce n'e' uno di versione diversa chiede se
+aggiornarlo (con sudo, se serve), lo sostituisce nello stesso percorso e passa il monitor alla nuova versione senza chiudere
+le sessioni (`ptscry admin reexec`); `--server` lo installa o aggiorna senza chiedere, `--no-server` lo lascia stare.
+Cosi' GUI, client e server restano della stessa versione.
+
 Disinstallare: `./install.sh --uninstall [--user|--system]`, `install.bat -Uninstall [-System]`, oppure da "App e funzionalita'" di Windows.
 Le impostazioni dell'utente non vengono mai toccate. Su Linux `--prefix DIR` sceglie un'altra destinazione; su Windows
 `-AddToPath` mette la cartella nel PATH. Il comando `ptscry` usato dal profilo "senza server" resta accanto a `ptscry-gui`, in

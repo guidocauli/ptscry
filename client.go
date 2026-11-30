@@ -55,6 +55,11 @@ func standalone() bool { return os.Getenv("PTSCRY_STANDALONE") == "1" }
 func dialMonitor(cfg *config) (*framed, error) {
 	c, err := net.DialTimeout("unix", cfg.MonitorSocket, 3*time.Second)
 	if err != nil {
+		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			// nothing listens: the service is stopped (or it stopped by itself)
+			return nil, fmt.Errorf("the ptscry monitor is not running (no %s): see \"systemctl status ptscry-monitor\" "+
+				"and \"journalctl -u ptscry-monitor\"; to start it: sudo systemctl start ptscry-monitor", cfg.MonitorSocket)
+		}
 		return nil, fmt.Errorf("cannot reach the ptscry monitor at %s: %w", cfg.MonitorSocket, err)
 	}
 	// The monitor is root. Anything else answering on this socket (a path in a
@@ -374,16 +379,18 @@ func runAttach(fc *framed, r okReply, readOnly bool) error {
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
 	defer signal.Stop(winch)
-	resize := make(chan [2]uint16, 4)
+	resize := make(chan [2]uint16, 1)
 	go func() {
 		for range winch {
 			r, c := termSize()
-			select {
-			case resize <- [2]uint16{r, c}:
-			default:
-			}
+			offerSize(resize, [2]uint16{r, c})
 		}
 	}()
+	// a SIGWINCH that came before signal.Notify was lost (a GUI or ptscry-tui
+	// sizes its pane right after starting us): send the size as it is now
+	if r, c := termSize(); r > 0 && c > 0 {
+		offerSize(resize, [2]uint16{r, c})
+	}
 
 	ts := &termSide{keys: keys, out: os.Stdout, resize: resize, size: termSize,
 		dial: func(hl hello) (*framed, okReply, error) {

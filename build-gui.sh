@@ -112,7 +112,13 @@ pack() { # pack <dir-with-binaries> <archive-name-without-extension> <tar|zip>
     *windows*) cp install/install.bat install/install.ps1 gui/assets/ptscry-gui.ico "$dir/" ;;
     *)         cp man/ptscry-gui.1 man/ptscry-tui.1 "$dir/"
                cp install/install.sh gui/assets/ptscry-gui.svg gui/assets/ptscry-gui-*.png "$dir/"
-               case $name in *macos*) cp gui/assets/ptscry-gui.icns "$dir/" ;; esac ;;
+               case $name in
+                 *macos*) cp gui/assets/ptscry-gui.icns "$dir/" ;;
+                 *linux*) # the server of the computer, for "install.sh --server"
+                          cp man/ptscry.1 man/ptscry.conf.5 contrib/systemd/ptscry-monitor.service "$dir/"
+                          cp contrib/ptscry.conf "$dir/ptscry.conf.example"
+                          cp contrib/tmpfiles.d/ptscry.conf "$dir/ptscry.tmpfiles" ;;
+               esac ;;
   esac
   if [ "$kind" = tar ]; then
     tar -C "$dir" -czf "$OUT/$name.tar.gz" .

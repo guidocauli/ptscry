@@ -35,6 +35,17 @@ def start(cmd):
 try:
     start("ptscry tui")
     check(wait_for("main"), "ptscry tui opens a pane on session main")
+    import re
+    def sizes(): return re.findall(r"^SZ (\d+) (\d+)", screen(), re.M)
+    keys("clear; echo SZ $(stty size)", "Enter"); time.sleep(1.2)
+    a = sizes()
+    tm("resize-window", "-t", "t", "-x", "100", "-y", "30"); time.sleep(1.5)
+    keys("clear; echo SZ $(stty size)", "Enter"); time.sleep(1.2)
+    b = sizes()
+    check(len(a) == 1 and len(b) == 1 and int(a[0][0]) - int(b[0][0]) == 5 and int(a[0][1]) - int(b[0][1]) == 20,
+          f"resizing the terminal resizes the pane's session ({a} -> {b})")
+    tm("resize-window", "-t", "t", "-x", "120", "-y", "35"); time.sleep(1.0)
+    keys("clear", "Enter"); time.sleep(0.5)
     keys("C-b", "%"); time.sleep(2); keys("echo PANE-B-$((2*21))", "Enter")
     check(wait_for("PANE-B-42") and "│" in screen(), "prefix % splits side by side")
     keys("C-b", '"'); time.sleep(2); keys("echo PANE-C", "Enter")

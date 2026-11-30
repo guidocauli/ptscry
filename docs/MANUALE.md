@@ -663,7 +663,7 @@ Sul collettore (rsyslog) il messaggio e' gia' JSON: `mmjsonparse` o Filebeat/Flu
 
 | Sintomo | Causa e rimedio |
 |---|---|
-| `cannot reach the ptscry monitor` | servizio fermo: `systemctl status ptscry-monitor`; il client non ha fallback |
+| `the ptscry monitor is not running` (o `cannot reach the ptscry monitor`) | servizio fermo: `systemctl status ptscry-monitor`, `journalctl -u ptscry-monitor`; il client non ha fallback |
 | `refusing to talk to … not served by root` | il socket e' stato creato da un altro utente; controlla `monitor_socket` e i permessi della directory |
 | `access denied` | non in `access_group`, `enabled=no`, shell `nologin`: vedi `access_denied` nell'audit (`reason`) |
 | `audit log unavailable: refusing to operate` | disco pieno o file non scrivibile; libera spazio, il monitor si riprende da solo alla richiesta successiva |

@@ -750,7 +750,7 @@ print(denied, ok)
     check(procs_running(BIN, "launch") == [], "no launcher survives the monitor")
     r = sh("pgrep", "-u", "pt_erin", "-f", "sleep")
     r2 = as_user("pt_erin", ["list"])
-    check(r2.returncode != 0 and "cannot reach the ptscry monitor" in r2.stderr, "clients get a clear error when the monitor is down")
+    check(r2.returncode != 0 and "monitor is not running" in r2.stderr, "clients get a clear error when the monitor is down")
 
     # restart: chain resumes from the last record, graceful shutdown audited
     start_monitor()

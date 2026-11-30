@@ -140,14 +140,28 @@ func cmdCheck(args []string) error {
 	} else {
 		d.ok("A.8.9", "configuration file is root-owned and not writable by others")
 	}
+	g := cf.resolve("", nil)
+	// the program that matters is the one the root monitor runs: this ptscry
+	// may be a user's copy (ptscry-gui in ~/.local), used only as a client
 	if exe, err := os.Executable(); err == nil {
-		if err := checkTrusted(exe, true); err != nil {
-			d.bad("A.8.9", "binary: "+err.Error())
+		mexe, how := monitorProgram(g.MonitorSocket)
+		if mexe == "" {
+			mexe, how = exe, ""
+		}
+		if mexe == exe && os.Getuid() != 0 && checkTrusted(exe, true) != nil {
+			// a user's copy, and the monitor's program cannot be seen from here
+			d.info("this ptscry (" + exe + ") is a user's copy, used as a client; the monitor's program is checked by root: sudo ptscry check")
+		} else if err := checkTrusted(mexe, true); err != nil {
+			d.bad("A.8.9", "monitor program: "+err.Error())
 		} else {
-			d.ok("A.8.9", "binary is root-owned and not writable by others")
+			d.ok("A.8.9", "monitor program "+mexe+" is root-owned and not writable by others"+how)
+		}
+		if r, _ := filepath.EvalSymlinks(exe); r != mexe && exe != mexe {
+			if checkTrusted(exe, true) != nil {
+				d.info("this ptscry (" + exe + ") is a user's copy, used only as a client: the server's program is " + mexe)
+			}
 		}
 	}
-	g := cf.resolve("", nil)
 	if g.AccessGroup == "" {
 		d.warnf("A.5.15", "access_group is empty: every local user may open sessions (least privilege: set a group)")
 	} else if _, err := lookupGroup(g.AccessGroup); err != nil {
@@ -621,4 +635,41 @@ func checkStandalone(d *doctor) error {
 		d.ok("A.8.9", "kernel.yama.ptrace_scope = "+s)
 	}
 	return summarize(d)
+}
+
+// monitorProgram finds the program of the root monitor: the process behind
+// its socket (root can read its /proc entry), else the ExecStart of the
+// systemd unit. how says where it was found.
+func monitorProgram(sock string) (string, string) {
+	if c, err := net.DialTimeout("unix", sock, 2*time.Second); err == nil {
+		if uc, ok := c.(*net.UnixConn); ok {
+			if raw, err := uc.SyscallConn(); err == nil {
+				var cred *syscall.Ucred
+				_ = raw.Control(func(fd uintptr) { cred, _ = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED) })
+				if cred != nil && cred.Uid == 0 {
+					if p, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", cred.Pid)); err == nil {
+						c.Close()
+						return strings.TrimSuffix(p, " (deleted)"), " (the running monitor)"
+					}
+				}
+			}
+		}
+		c.Close()
+	}
+	for _, u := range []string{"/etc/systemd/system/ptscry-monitor.service", "/usr/lib/systemd/system/ptscry-monitor.service", "/lib/systemd/system/ptscry-monitor.service"} {
+		b, err := os.ReadFile(u)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			l = strings.TrimSpace(l)
+			if v, ok := strings.CutPrefix(l, "ExecStart="); ok {
+				f := strings.Fields(strings.TrimLeft(v, "@-:+!"))
+				if len(f) > 0 && filepath.IsAbs(f[0]) {
+					return f[0], " (ExecStart of " + u + ")"
+				}
+			}
+		}
+	}
+	return "", ""
 }

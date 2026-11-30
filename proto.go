@@ -174,3 +174,20 @@ func decodeResize(p []byte) (rows, cols uint16, ok bool) {
 	cols = binary.BigEndian.Uint16(p[2:4])
 	return rows, cols, rows > 0 && cols > 0
 }
+
+// offerSize puts a window size in ch (capacity 1), replacing one not yet
+// taken: while a window edge is dragged the sizes come faster than they are
+// sent, and the last one is the one that counts.
+func offerSize(ch chan [2]uint16, v [2]uint16) {
+	for {
+		select {
+		case ch <- v:
+			return
+		default:
+		}
+		select {
+		case <-ch: // an older size: drop it
+		default:
+		}
+	}
+}
