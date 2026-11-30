@@ -162,7 +162,12 @@ func cmdCheck(args []string) error {
 			// a user's copy, and the monitor's program cannot be seen from here
 			d.info("this ptscry (" + exe + ") is a user's copy, used as a client; the monitor's program is checked by root: sudo ptscry check")
 		} else if err := checkTrusted(mexe, true); err != nil {
-			d.badErr("A.8.9", "monitor program: ", err)
+			if errors.Is(err, os.ErrNotExist) {
+				d.bad("A.8.9", "the monitor's program "+mexe+" does not exist (a running monitor keeps the old one, but cannot re-exec): "+
+					"put it back, e.g. sudo ./install.sh --server-only from the ptscry-gui package, or reinstall the server package")
+			} else {
+				d.badErr("A.8.9", "monitor program: ", err)
+			}
 		} else {
 			d.ok("A.8.9", "monitor program "+mexe+" is root-owned and not writable by others"+how)
 		}

@@ -252,8 +252,9 @@ server_install() {
   case "$path" in /*) ;; *) path=$(server_path || true) ;; esac
   running=0
   command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ptscry-monitor 2>/dev/null && running=1
-  # without systemd: a monitor that answers
-  if [ "$running" = 0 ] && [ -n "$path" ] && [ -x "$path" ] && "$path" admin list >/dev/null 2>&1; then running=1; fi
+  # without systemd: a monitor that answers (asked with the new program: the
+  # old one may be gone from the disk while the monitor still runs)
+  if [ "$running" = 0 ] && "$cli" admin list >/dev/null 2>&1; then running=1; fi
   old=""
   if [ -n "$path" ] && [ -e "$path" ]; then
     old=$(version_of "$path")
@@ -263,6 +264,9 @@ server_install() {
     elif command -v rpm >/dev/null 2>&1 && rpm -qf "$path" >/dev/null 2>&1; then
       say "note: $path belongs to a package; the next upgrade of that package will replace it again (rpm -V will list it)"
     fi
+  elif [ -n "$path" ]; then
+    # the service names it but the file is gone (the monitor may still run it)
+    say "server: $path is missing: installing $new there"
   else
     path=/usr/local/bin/ptscry
     say "server: new installation in $path"
