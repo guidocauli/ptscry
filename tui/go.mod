@@ -35,3 +35,5 @@ replace ptscry => ../
 replace golang.org/x/crypto => ../third_party/crypto
 
 replace github.com/charmbracelet/ultraviolet => ../gui/third_party/ultraviolet
+
+replace github.com/charmbracelet/x/vt => ../third_party/vt

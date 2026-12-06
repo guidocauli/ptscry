@@ -45,3 +45,5 @@ replace golang.org/x/crypto => ../third_party/crypto
 replace github.com/charmbracelet/ultraviolet => ./third_party/ultraviolet
 
 replace gioui.org => ./third_party/gio
+
+replace github.com/charmbracelet/x/vt => ../third_party/vt

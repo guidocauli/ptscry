@@ -130,16 +130,33 @@ func (a *app) layout() {
 func (a *app) run() string {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	limit := time.NewTicker(16 * time.Millisecond)
-	defer limit.Stop()
-	need := true
+	// frames: at most one every frameGap. Output of a session is drawn at once
+	// after a quiet moment, a burst of it every frameGap. A key is not drawn
+	// by itself: the echo, a fraction of a millisecond later, would then wait
+	// for the next frame; its frame waits for the output (or frameGap).
+	const frameGap = 8 * time.Millisecond
+	frame := time.NewTimer(0) // the first frame at once
+	defer frame.Stop()
+	var last, due time.Time // due: the next frame (zero: none needed)
+	want := func(t time.Time) {
+		if due.IsZero() || t.Before(due) {
+			due = t
+		}
+	}
+	soon := func() { want(last.Add(frameGap)) }
+	clock := ""
+	soon()
 	for {
 		select {
 		case ev := <-a.t.Events():
 			a.event(ev)
-			need = true
+			if _, key := ev.(uv.KeyPressEvent); key {
+				want(time.Now().Add(frameGap))
+			} else {
+				soon()
+			}
 		case <-a.dirty:
-			need = true
+			soon()
 		case r := <-a.ctl:
 			if r.plan != nil {
 				if err := a.openPlan(r.plan); err != nil {
@@ -151,20 +168,31 @@ func (a *app) run() string {
 			if r.done != nil {
 				close(r.done)
 			}
-			need = true
+			soon()
 		case p := <-a.gone:
 			if msg := a.removePane(p); msg != "" {
 				return msg
 			}
-			need = true
+			soon()
 		case msg := <-a.quit:
 			return msg
-		case <-tick.C:
-			need = true // the clock, the notices
-		case <-limit.C:
-			if need {
+		case now := <-tick.C:
+			// the clock on the status bar, the notices and the bell going away
+			if c := now.Format("15:04"); c != clock {
+				clock = c
+				soon()
+			}
+			if _, at, bell := a.notices(); now.Sub(at) < 7*time.Second || now.Sub(bell) < 4*time.Second {
+				soon()
+			}
+		case <-frame.C:
+		}
+		if !due.IsZero() {
+			if wait := time.Until(due); wait > 0 {
+				frame.Reset(wait)
+			} else {
 				a.render()
-				need = false
+				last, due = time.Now(), time.Time{}
 			}
 		}
 	}

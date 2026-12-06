@@ -8,8 +8,8 @@
 package main
 
 import (
+	"bytes"
 	"image/color"
-	"strings"
 	"sync"
 	"time"
 
@@ -99,8 +99,8 @@ func (a *app) newPane(session string, rows, cols int) (*pane, error) {
 				p.mu.Lock()
 				_, _ = p.em.Write(buf[:n])
 				p.lastOut = time.Now()
-				if i := strings.LastIndexByte(string(buf[:n]), '['); i >= 0 {
-					if j := strings.IndexByte(string(buf[i:n]), ']'); j > 0 && j < 200 {
+				if i := bytes.LastIndexByte(buf[:n], '['); i >= 0 {
+					if j := bytes.IndexByte(buf[i:n], ']'); j > 0 && j < 200 {
 						p.lastLine = string(buf[i : i+j+1]) // "[detached (session x)]" and the like
 					}
 				}
