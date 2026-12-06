@@ -113,7 +113,10 @@ Per il computer in uso con server ptscry installato scegli invece il profilo **l
 
 ## 7. Gestire ptscry senza aprire un terminale
 
-**File → Gestione ptscry** (o tasto destro su un server → **Gestione ptscry…**). Scegli in alto il server, poi la scheda:
+**File → Gestione ptscry** (o tasto destro su un server → **Gestione ptscry…**). Scegli in alto il server, poi la scheda.
+Sotto le schede gli **indicatori di stato** (verde attivo, grigio inattivo, rosso errore, arancione sconosciuto), aggiornati
+ogni 15 secondi; ogni sessione ha il suo pallino (verde in uso, blu staccata, arancione congelata, grigio job finito,
+rosso job finito con errore). Fermando il puntatore su un pulsante o su un indicatore compare un **tooltip** che lo spiega.
 
 - **Sessioni**: l'elenco delle sessioni; sulla riga Apri, Stato, Risultato, Congela, Termina; sopra + Nuova sessione
   (anche da aprire subito) ed Esegui un job. *Di tutti* mostra le sessioni di ogni utente (per gli amministratori).

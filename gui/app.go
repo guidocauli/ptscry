@@ -37,7 +37,8 @@ import (
 
 // gui is the application.
 type gui struct {
-	winTitle string // the title last given to the window
+	tip      tipState // tooltips of buttons and indicators (tooltip.go)
+	winTitle string   // the title last given to the window
 	win      *gioapp.Window
 	th       *material.Theme
 	shaper   *text.Shaper
@@ -616,6 +617,7 @@ func (g *gui) layout(gtx layout.Context) {
 		g.toolTip(ugtx, image.Pt(0, top+g.side.toolY))
 	}
 	g.layoutMenu(ugtx, top, dlg != nil)
+	g.tipFrame(ugtx)
 }
 
 // clickOwner: a press in r gives the keyboard to the side bar (side) or to the terminal.

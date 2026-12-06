@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -31,77 +32,119 @@ type sessInfo struct {
 	Frozen   bool      `json:"frozen"`
 }
 
+// jobInfo is a finished job whose result the server still holds (run -d).
+type jobInfo struct {
+	Name     string    `json:"name"`
+	Cmd      string    `json:"cmd"`
+	Ended    time.Time `json:"ended"`
+	ExitCode int       `json:"exit_code"`
+	Reason   string    `json:"reason"`
+}
+
 func parseSessions(b []byte) []sessInfo {
+	sess, _ := parseListing(b)
+	return sess
+}
+
+// parseListing reads "ptscry list -j": the sessions and the finished jobs.
+func parseListing(b []byte) ([]sessInfo, []jobInfo) {
 	var v struct {
 		Sessions []sessInfo `json:"sessions"`
+		Jobs     []jobInfo  `json:"jobs"`
 	}
 	if json.Unmarshal(b, &v) != nil {
-		return nil
+		return nil, nil
 	}
 	// every user of the list (tree, dialogs, Gestione) gets only valid names
-	return validSessions(v.Sessions)
+	var jobs []jobInfo
+	for _, j := range v.Jobs {
+		if nameRe.MatchString(j.Name) {
+			j.Cmd, j.Reason = cleanLine(j.Cmd, 300), cleanLine(j.Reason, 120)
+			jobs = append(jobs, j)
+		}
+	}
+	return validSessions(v.Sessions), jobs
 }
 
 // sessions lists the sessions of the profile. With connect false it does not
 // open a connection (and so never asks for a password).
 func (h *hub) sessions(connect bool) ([]sessInfo, error) {
+	s, _, err := h.listing(connect)
+	return s, err
+}
+
+// listing is "ptscry list -j" on the profile: sessions, finished jobs, and
+// an error with what the server said when the list could not be read (the
+// monitor is not running, access denied...).
+func (h *hub) listing(connect bool) ([]sessInfo, []jobInfo, error) {
 	if h.p.Mode == "shell" {
-		return nil, errors.New("il terminale locale non ha sessioni persistenti")
+		return nil, nil, errors.New("il terminale locale non ha sessioni persistenti")
 	}
 	if h.p.Mode == "ssh" {
-		return nil, errors.New("una connessione SSH semplice non ha sessioni ptscry")
+		return nil, nil, errors.New("una connessione SSH semplice non ha sessioni ptscry")
 	}
 	if h.p.Mode == "standalone" {
 		bin, err := ptscryBinary(h.p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		conf, _, err := localConf()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		cmd := exec.Command(bin, "list", "-j")
 		cmd.Env = append(cmdEnv(), "PTSCRY_STANDALONE=1", "PTSCRY_CONFIG="+conf)
 		out, err := runTimeout(cmd, 6*time.Second)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return parseSessions(out), nil
+		s, j := parseListing(out)
+		return s, j, nil
 	}
 	h.mu.Lock()
 	cl := h.cl
 	h.mu.Unlock()
 	if cl == nil {
 		if !connect {
-			return nil, io.EOF
+			return nil, nil, io.EOF
 		}
 		var err error
 		if cl, err = h.client(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	line, _, _, err := rclient.Cmdline([]string{"list", "-j"})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	type res struct {
-		b   []byte
-		err error
+		b, e []byte
+		code int
+		err  error
 	}
 	ch := make(chan res, 1)
 	go func() {
-		var buf bytes.Buffer
-		_, err := rclient.Run(cl, line, &buf, io.Discard)
-		ch <- res{buf.Bytes(), err}
+		var out, errb bytes.Buffer
+		r, err := rclient.Run(cl, line, &out, &errb)
+		ch <- res{out.Bytes(), errb.Bytes(), r.Code, err}
 	}()
 	select {
 	case r := <-ch:
 		if r.err != nil {
-			return nil, r.err
+			return nil, nil, r.err
 		}
-		return parseSessions(r.b), nil
+		if r.code != 0 {
+			// the server answered but could not list: say why (not "no sessions")
+			msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(cleanOutput(string(r.e))), "ptscry: "))
+			if msg == "" {
+				msg = fmt.Sprintf("uscita %d", r.code)
+			}
+			return nil, nil, errors.New(cleanLine(msg, 300))
+		}
+		s, j := parseListing(r.b)
+		return s, j, nil
 	case <-time.After(8 * time.Second):
-		return nil, io.ErrNoProgress
+		return nil, nil, io.ErrNoProgress
 	}
 }
 

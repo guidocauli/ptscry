@@ -467,3 +467,40 @@ func TestRemoteAdminRouting(t *testing.T) {
 		t.Error("a refusal of the monitor is not the restricted login")
 	}
 }
+
+// The list of the server: sessions and finished jobs (Gestione shows both).
+func TestParseListingJobs(t *testing.T) {
+	b := []byte(`{"sessions":[{"name":"main","attached":1},{"name":"../x"}],"jobs":[{"name":"build","cmd":"make","exit_code":2,"reason":"exited"},{"name":"-bad","exit_code":0}]}`)
+	s, j := parseListing(b)
+	if len(s) != 1 || s[0].Name != "main" || len(j) != 1 || j[0].Name != "build" || j[0].ExitCode != 2 {
+		t.Fatalf("sessions %+v jobs %+v", s, j)
+	}
+	if s, j := parseListing([]byte("not json")); s != nil || j != nil {
+		t.Fatal("garbage must give nothing")
+	}
+}
+
+// The state of the server: "not running" is inactive, a refusal is an error.
+func TestServerStateWords(t *testing.T) {
+	for _, m := range []string{"the ptscry monitor is not running (no /run/ptscry/monitor.sock)", "127.0.0.1:2222 ha rifiutato la connessione: ...", "dial tcp: connection refused"} {
+		if !notRunning(m) {
+			t.Errorf("%q must be 'not running'", m)
+		}
+	}
+	for _, m := range []string{"access denied: not an administrator", "ssh: handshake failed: unable to authenticate"} {
+		if notRunning(m) {
+			t.Errorf("%q is an error, not 'not running'", m)
+		}
+	}
+	st := srvStatus{items: []srvState{{state: stOK}, {state: stOff}}}
+	if st.overall() != stOff {
+		t.Error("one indicator off: the whole is off")
+	}
+	st.items = append(st.items, srvState{state: stErr})
+	if st.overall() != stErr {
+		t.Error("one indicator in error: the whole is in error")
+	}
+	if sessStateText(sessInfo{Frozen: true, Attached: 2}) != "congelata" || sessStateText(sessInfo{Attached: 2}) != "in uso (2)" || sessStateText(sessInfo{}) != "staccata" {
+		t.Error("session states")
+	}
+}

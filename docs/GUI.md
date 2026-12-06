@@ -343,7 +343,28 @@ delle chiavi gia' importate la scelgono. Una chiave con passphrase la chiede all
 **File → Gestione ptscry** (o **Gestione ptscry…** nel menu di un server della barra laterale). In alto, accanto al titolo,
 il server su cui agire (questo computer o un server ptscry; parte da quello selezionato nella barra o da quello del tab);
 sotto, le schede che valgono per quel server (le altre non compaiono). Ogni scheda è una **tabella** con le azioni sulla
-riga e pochi pulsanti sopra; quello che un'azione deve sapere si chiede in un piccolo modulo.
+riga e pochi pulsanti sopra; quello che un'azione deve sapere si chiede in un piccolo modulo. Ogni pulsante, ogni
+scheda e ogni indicatore ha un **tooltip** (fermo il puntatore mezzo secondo) che dice che cosa fa o che cosa significa.
+
+**Stato del server.** Sotto le schede una barra di **indicatori** (pallino colorato e parola), verificata all'apertura,
+a ogni Aggiorna e poi ogni 15 secondi, con il colore complessivo sul bordo sinistro:
+
+| Colore | Significato |
+|---|---|
+| verde | attivo, risponde |
+| grigio | inattivo o non raggiungibile (il monitor non gira, la porta rifiuta la connessione) |
+| rosso | errore (accesso negato, autenticazione fallita, risposta d'errore) |
+| arancione | sconosciuto o in verifica |
+
+Per **questo computer** gli indicatori sono tre: *Monitor* (il socket locale, come il tuo utente), *Front-end* (la porta
+SSH del profilo, di solito 127.0.0.1:2222) e *Servizio* (`systemctl is-active ptscry-monitor`); per un **server remoto**
+uno, *Server*, con l'indirizzo. Il tooltip di ogni indicatore riporta il messaggio esatto del server.
+
+**Stato delle sessioni.** Ogni riga della scheda Sessioni ha un pallino: **verde** in uso (client collegati), **blu**
+staccata, **arancione** congelata, **grigio** job terminato con successo (il risultato aspetta di essere letto),
+**rosso** job terminato con errore (codice diverso da 0). Il tooltip dice i dettagli (collegati, ultima attività,
+codice e motivo di uscita); la legenda è in basso. I **job terminati** compaiono nell'elenco con *Risultato* (legge il
+risultato e lo toglie dal server) e *Scarta*.
 
 **Server remoti.** Su un server ptscry remoto valgono le stesse schede: le sessioni (tue e, se sei amministratore li',
 di tutti), utenti, chiavi, verifiche e Sostituisci il monitor passano via SSH con le credenziali del profilo, e decide il

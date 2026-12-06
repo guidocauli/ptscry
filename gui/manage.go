@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"os"
 	"os/exec"
@@ -322,6 +323,9 @@ type manageDialog struct {
 	mu         sync.Mutex
 	busy       string // the action in progress ("" none)
 	sess       []sessInfo
+	jobs       []jobInfo // finished jobs whose result is still on the server
+	st         srvStatus // the state of the server, shown above the pages
+	stTip      [3]widget.Clickable
 	allSess    []mgSess
 	users      []mgUser
 	usersAbout string
@@ -331,7 +335,8 @@ type manageDialog struct {
 }
 
 // mgRowBtns: the buttons of one row of a table.
-type mgRowBtns struct{ b [5]widget.Clickable }
+// b[5] is the area of the state indicator (for its tooltip).
+type mgRowBtns struct{ b [6]widget.Clickable }
 
 func (g *gui) openManageDialog() {
 	d := &manageDialog{g: g, modes: map[string]string{}, pageBtn: make([]widget.Clickable, len(mgPages)), page: "sess",
@@ -417,16 +422,238 @@ func (d *manageDialog) load(page string, f func(prof string) error) {
 }
 
 func (d *manageDialog) loadSessions() {
+	d.mu.Lock()
+	d.st.checking = true
+	d.mu.Unlock()
 	d.load("sess", func(prof string) error {
-		list, err := d.g.hubFor(prof).sessions(true)
+		h := d.g.hubFor(prof)
+		list, jobs, err := h.listing(true)
 		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+		sort.Slice(jobs, func(i, j int) bool { return jobs[i].Name < jobs[j].Name })
+		st := probeServer(h, err, len(list), len(jobs))
 		d.mu.Lock()
 		if d.prof == prof {
-			d.sess = list
+			d.sess, d.jobs, d.st = list, jobs, st
 		}
 		d.mu.Unlock()
 		return err
 	})
+}
+
+// ---- the state of the server ----
+
+const (
+	stUnknown = iota // not checked yet
+	stOK             // active
+	stOff            // not running
+	stErr            // error
+)
+
+// srvState is one indicator: what it is about, its state, a short text and
+// the details (tooltip).
+type srvState struct {
+	what, short, detail string
+	state               int
+}
+
+type srvStatus struct {
+	items    []srvState
+	at       time.Time
+	checking bool
+}
+
+// overall: the worst of the indicators.
+func (st srvStatus) overall() int {
+	o := stUnknown
+	for _, it := range st.items {
+		switch {
+		case it.state == stErr:
+			return stErr
+		case it.state == stOff:
+			o = stOff
+		case it.state == stOK && o == stUnknown:
+			o = stOK
+		}
+	}
+	return o
+}
+
+func stateColor(s int) color.NRGBA {
+	switch s {
+	case stOK:
+		return theme.ok
+	case stOff:
+		return theme.disabled
+	case stErr:
+		return theme.warn
+	}
+	return theme.busy
+}
+
+// notRunning: the error says the monitor is not there (not a refusal or a fault).
+func notRunning(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, k := range []string{"not running", "cannot reach the ptscry monitor", "connection refused", "no such file or directory",
+		"rifiutato la connessione", "no route to host", "network is unreachable", "host is down"} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// probeServer turns the reading of the sessions (and, for this computer, the
+// monitor's socket and the systemd service) into indicators.
+func probeServer(h *hub, listErr error, nSess, nJobs int) srvStatus {
+	st := srvStatus{at: time.Now()}
+	what := fmt.Sprintf("%d sessioni, %d job terminati", nSess, nJobs)
+	conn := srvState{what: "Server"}
+	switch {
+	case listErr == nil:
+		conn.state, conn.short = stOK, "attivo"
+		conn.detail = "Il server risponde: " + what + "."
+	case notRunning(listErr.Error()):
+		conn.state, conn.short = stOff, "inattivo"
+		if h.p.Mode == "remote" {
+			conn.short = "non raggiungibile"
+		}
+		conn.detail = "Il server non risponde: " + listErr.Error()
+	default:
+		conn.state, conn.short = stErr, "errore"
+		conn.detail = "Il server ha risposto con un errore: " + listErr.Error()
+	}
+	if h.p.Mode != "local" {
+		if h.p.Mode == "remote" {
+			conn.detail += "\nCollegamento: " + h.p.Target
+		}
+		st.items = []srvState{conn}
+		return st
+	}
+	// this computer: the monitor (its socket, as this user), the front-end
+	// the profile goes through, the systemd service
+	mon := srvState{what: "Monitor"}
+	if bin, err := ptscryBinary(profile{}); err != nil { // the ptscry installed here, not the address
+		mon.state, mon.short, mon.detail = stErr, "errore", "Programma ptscry non trovato: "+err.Error()
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		cmd := exec.CommandContext(ctx, bin, "list", "-j")
+		cmd.Env = cmdEnv()
+		out, err := cmd.CombinedOutput()
+		cancel()
+		msg := strings.TrimSpace(strings.TrimPrefix(cleanOutput(string(out)), "ptscry: "))
+		switch {
+		case err == nil:
+			mon.state, mon.short, mon.detail = stOK, "attivo", "Il monitor di questo computer risponde (socket locale)."
+		case notRunning(msg):
+			mon.state, mon.short, mon.detail = stOff, "inattivo", "Il monitor non e' in esecuzione: "+cleanLine(msg, 300)
+		default:
+			mon.state, mon.short, mon.detail = stErr, "errore", "Il monitor ha risposto con un errore: "+cleanLine(msg, 300)
+		}
+	}
+	fe := conn
+	fe.what = "Front-end"
+	if conn.state == stOK {
+		fe.detail = "Il front-end SSH (" + h.p.Target + ") risponde: " + what + "."
+	} else if mon.state == stOK && conn.state == stOff {
+		// the monitor runs but the front-end is not there: off, not an error of the monitor
+		fe.detail = "Il front-end SSH (" + h.p.Target + ") non risponde (frontend = no, o porta diversa?): " + listErr.Error()
+	}
+	st.items = []srvState{mon, fe}
+	if runtime.GOOS == "linux" {
+		svc := srvState{what: "Servizio"}
+		out, _ := exec.Command("systemctl", "is-active", "ptscry-monitor").Output()
+		state := strings.TrimSpace(string(out))
+		switch state {
+		case "active":
+			svc.state, svc.short = stOK, "attivo"
+		case "inactive", "":
+			svc.state, svc.short = stOff, "inattivo"
+			if state == "" {
+				svc.short = "sconosciuto"
+			}
+		case "activating", "deactivating", "reloading":
+			svc.state, svc.short = stUnknown, state
+		default: // failed
+			svc.state, svc.short = stErr, state
+		}
+		svc.detail = "Servizio systemd ptscry-monitor: " + map[bool]string{true: state, false: "stato non disponibile"}[state != ""] +
+			". Avvio, arresto e stato completo: pagina Sistema."
+		if state == "" || mon.state == stOK && svc.state == stOff {
+			svc.state = stUnknown // started by hand, or no systemd: not an error
+		}
+		st.items = append(st.items, svc)
+	}
+	return st
+}
+
+// dot draws a status indicator: a filled circle (hollow for "unknown").
+func dot(gtx layout.Context, c color.NRGBA, sizeDp unit.Dp) layout.Dimensions {
+	sz := gtx.Dp(sizeDp)
+	r := image.Rectangle{Max: image.Pt(sz, sz)}
+	paint.FillShape(gtx.Ops, c, clip.Ellipse(r).Op(gtx.Ops))
+	return layout.Dimensions{Size: r.Max}
+}
+
+// statusBar: the indicators of the server, each with its tooltip.
+func (d *manageDialog) statusBar(gtx layout.Context, g *gui) layout.Dimensions {
+	d.mu.Lock()
+	st := d.st
+	d.mu.Unlock()
+	var ch []layout.FlexChild
+	if len(st.items) == 0 {
+		ch = append(ch, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return dot(gtx, theme.busy, 11) }),
+				layout.Rigid(layout.Spacer{Width: 6}.Layout),
+				layout.Rigid(small(g, "verifica dello stato in corso...")))
+		}))
+	}
+	for i, it := range st.items {
+		if i >= len(d.stTip) {
+			break
+		}
+		i, it := i, it
+		if i > 0 {
+			ch = append(ch, layout.Rigid(layout.Spacer{Width: 18}.Layout))
+		}
+		ch = append(ch, layout.Rigid(g.tipped(&d.stTip[i], it.detail, func(gtx layout.Context) layout.Dimensions {
+			return d.stTip[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return dot(gtx, stateColor(it.state), 11) }),
+					layout.Rigid(layout.Spacer{Width: 6}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := material.Label(g.th, 13, it.what+": "+it.short)
+						l.Color = theme.fg
+						l.Font.Weight = font.SemiBold
+						return l.Layout(gtx)
+					}))
+			})
+		})))
+	}
+	when := ""
+	switch {
+	case st.checking:
+		when = "verifica in corso..."
+	case !st.at.IsZero():
+		when = "verificato alle " + st.at.Format("15:04:05") + " (ogni 15 s)"
+	}
+	ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx, layout.Rigid(small(g, when)))
+	}))
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			c := theme.input
+			paint.FillShape(gtx.Ops, c, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(5)).Op(gtx.Ops))
+			// a band of the overall colour on the left
+			paint.FillShape(gtx.Ops, stateColor(st.overall()), clip.UniformRRect(image.Rectangle{Max: image.Pt(gtx.Dp(4), gtx.Constraints.Min.Y)}, gtx.Dp(2)).Op(gtx.Ops))
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Inset{Left: 14, Right: 10, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, ch...)
+			})
+		})
 }
 
 func (d *manageDialog) loadAll() {
@@ -515,6 +742,9 @@ func (d *manageDialog) reloadPage() {
 			d.loadKeys(d.keyUser.Value())
 		}
 		d.loadUsers()
+	}
+	if d.page != "sess" || d.all {
+		d.loadSessions() // the state of the server, whatever the page shows
 	}
 }
 
@@ -625,7 +855,7 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 	if prof != d.prof {
 		// another server: its pages and what they show
 		d.mu.Lock()
-		d.prof, d.sess, d.allSess, d.users, d.keys = prof, nil, nil, nil, nil
+		d.prof, d.sess, d.allSess, d.users, d.keys, d.jobs, d.st = prof, nil, nil, nil, nil, nil, srvStatus{}
 		d.loadErr = map[string]string{}
 		d.mu.Unlock()
 		d.keysOf = ""
@@ -668,6 +898,17 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 	if d.refresh.Clicked(gtx) && prof != "" {
 		d.reloadPage()
 	}
+	// the state of the server is checked again every 15 seconds while the window is open
+	if prof != "" {
+		d.mu.Lock()
+		at, checking := d.st.at, d.st.checking || d.loading["sess"]
+		d.mu.Unlock()
+		if !checking && !at.IsZero() && time.Since(at) >= 15*time.Second {
+			d.loadSessions()
+		} else if !at.IsZero() {
+			gtx.Execute(op.InvalidateCmd{At: at.Add(15 * time.Second)})
+		}
+	}
 	d.mu.Lock()
 	busy := d.busy
 	d.mu.Unlock()
@@ -691,7 +932,9 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 					ch = append(ch, layout.Rigid(layout.Spacer{Width: 4}.Layout))
 				}
 				ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return g.segButton(gtx, &d.pageBtn[i], pg.label, d.page == pg.key, true)
+					dims := g.segButton(gtx, &d.pageBtn[i], pg.label, d.page == pg.key, true)
+					g.tipOn(&d.pageBtn[i], pg.about)
+					return dims
 				}))
 			}
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, ch...)
@@ -700,6 +943,7 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 	if prof == "" {
 		kids = append(kids, g.row(gtx, small(g, "Scegli in alto un server ptscry o questo computer.")))
 	} else {
+		kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions { return d.statusBar(gtx, g) }))
 		for _, pg := range mgPages {
 			if pg.key == d.page {
 				kids = append(kids, g.row(gtx, small(g, pg.about)))
@@ -722,8 +966,18 @@ func (d *manageDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 	}
 	kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, small(g, status)),
-			layout.Rigid(g.smallButton(&d.close, "Chiudi", theme.accent)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if d.page != "sess" || prof == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return stateLegend(gtx, g) })
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				dims := small(g, status)(gtx)
+				dims.Size.X = gtx.Constraints.Max.X // Chiudi stays on the right
+				return dims
+			}),
+			layout.Rigid(g.smallTip(&d.close, "Chiudi", "Chiude Gestione ptscry; le operazioni in corso continuano", theme.accent)),
 		)
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
@@ -745,7 +999,7 @@ func (d *manageDialog) toolbar(gtx layout.Context, g *gui, btns ...layout.Widget
 			ch = append(ch, layout.Rigid(b), layout.Rigid(layout.Spacer{Width: 6}.Layout))
 		}
 		ch = append(ch, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Min} }),
-			layout.Rigid(g.smallButton(&d.refresh, "Aggiorna", theme.input)))
+			layout.Rigid(g.smallTip(&d.refresh, "Aggiorna", "Rilegge l'elenco e lo stato del server", theme.input)))
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, ch...)
 	})
 }
@@ -754,6 +1008,19 @@ func (d *manageDialog) toolbar(gtx layout.Context, g *gui, btns ...layout.Widget
 // buttons(i) its buttons (on the right). empty is shown when there are none.
 func (d *manageDialog) table(gtx layout.Context, g *gui, cols []mgCol, btnW int, n int, page, empty string,
 	cells func(i int) []string, buttons func(i int) []layout.Widget) layout.FlexChild {
+	return d.tableDots(gtx, g, cols, btnW, n, page, empty, cells, buttons, nil)
+}
+
+// mgDot is the state indicator at the start of a row: colour, tooltip, hover area.
+type mgDot struct {
+	c   color.NRGBA
+	tip string
+	at  *widget.Clickable
+}
+
+// tableDots is table with a state indicator on every row (dots non nil).
+func (d *manageDialog) tableDots(gtx layout.Context, g *gui, cols []mgCol, btnW int, n int, page, empty string,
+	cells func(i int) []string, buttons func(i int) []layout.Widget, dots func(i int) mgDot) layout.FlexChild {
 	d.mu.Lock()
 	errText, loading := d.loadErr[page], d.loading[page]
 	d.mu.Unlock()
@@ -761,8 +1028,22 @@ func (d *manageDialog) table(gtx layout.Context, g *gui, cols []mgCol, btnW int,
 		h := gtx.Dp(300)
 		gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, h))
 		paint.FillShape(gtx.Ops, theme.input, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Op(gtx.Ops))
-		line := func(gtx layout.Context, texts []string, head bool, btns []layout.Widget) layout.Dimensions {
+		line := func(gtx layout.Context, texts []string, head bool, btns []layout.Widget, dt *mgDot) layout.Dimensions {
 			var ch []layout.FlexChild
+			if dots != nil {
+				// the indicator column, the same width in the header
+				ch = append(ch, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					w := gtx.Dp(20)
+					if dt == nil {
+						return layout.Dimensions{Size: image.Pt(w, 1)}
+					}
+					dims := dt.at.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return dot(gtx, dt.c, 11) })
+					})
+					g.tipOn(dt.at, dt.tip)
+					return layout.Dimensions{Size: image.Pt(max(w, dims.Size.X), dims.Size.Y)}
+				}))
+			}
 			for j, c := range cols {
 				t := ""
 				if j < len(texts) {
@@ -806,7 +1087,7 @@ func (d *manageDialog) table(gtx layout.Context, g *gui, cols []mgCol, btnW int,
 				for _, c := range cols {
 					heads = append(heads, c.title)
 				}
-				dims := line(gtx, heads, true, nil)
+				dims := line(gtx, heads, true, nil, nil)
 				paint.FillShape(gtx.Ops, theme.line, clip.Rect{Min: image.Pt(0, dims.Size.Y-gtx.Dp(1)), Max: dims.Size}.Op())
 				return dims
 			}),
@@ -831,7 +1112,12 @@ func (d *manageDialog) table(gtx layout.Context, g *gui, cols []mgCol, btnW int,
 					})
 				}
 				return material.List(g.th, &d.list).Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
-					return line(gtx, cells(i), false, buttons(i))
+					var dt *mgDot
+					if dots != nil {
+						x := dots(i)
+						dt = &x
+					}
+					return line(gtx, cells(i), false, buttons(i), dt)
 				})
 			}),
 		)
@@ -878,18 +1164,23 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 			}))
 	}
 	var kids []layout.FlexChild
-	btns := []layout.Widget{g.smallButton(&d.newSess, "+ Nuova sessione", theme.accent), g.smallButton(&d.newJob, "Esegui un job", theme.input)}
+	btns := []layout.Widget{g.smallTip(&d.newSess, "+ Nuova sessione", "Crea una sessione staccata (shell o comando) su questo server", theme.accent),
+		g.smallTip(&d.newJob, "Esegui un job", "Esegue un comando in una sessione staccata; il risultato resta finche' non lo leggi", theme.input)}
 	if withAll {
 		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = gtx.Dp(260)
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return g.segButton(gtx, &d.allBtn[0], "Le mie", !d.all, true)
+					dims := g.segButton(gtx, &d.allBtn[0], "Le mie", !d.all, true)
+					g.tipOn(&d.allBtn[0], "Le sessioni e i job dell'utente con cui sei collegato")
+					return dims
 				}),
 				layout.Rigid(layout.Spacer{Width: 3}.Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return g.segButton(gtx, &d.allBtn[1], "Di tutti", d.all, true)
+					dims := g.segButton(gtx, &d.allBtn[1], "Di tutti", d.all, true)
+					g.tipOn(&d.allBtn[1], "Le sessioni di tutti gli utenti (root, admin_root_groups o admin_group; ptscry admin list)")
+					return dims
 				}),
 			)
 		})
@@ -900,8 +1191,10 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 	}
 	d.mu.Lock()
 	list := append([]sessInfo(nil), d.sess...)
+	jobs := append([]jobInfo(nil), d.jobs...)
 	d.mu.Unlock()
-	rowsFor(&d.sessRows, len(list))
+	n := len(list) + len(jobs)
+	rowsFor(&d.sessRows, n)
 	for i, s := range list {
 		rb := &d.sessRows[i]
 		name := s.Name
@@ -925,36 +1218,117 @@ func (d *manageDialog) sessionsPage(gtx layout.Context, g *gui, mode string) []l
 			g.openSession(d.prof, name, false) // closes this window: the session is in its tab
 		}
 	}
-	kids = append(kids, d.table(gtx, g, []mgCol{{"Sessione", 0.30}, {"Stato", 0.22}, {"Cartella", 0.48}}, 350, len(list), "sess",
+	for k, j := range jobs {
+		rb := &d.sessRows[len(list)+k]
+		name := j.Name
+		if rb.b[1].Clicked(gtx) {
+			d.run(mgRun{label: "Risultato di " + name, args: []string{"wait", name}, output: true, reload: true})
+		}
+		if rb.b[3].Clicked(gtx) {
+			d.ask("Scartare il risultato del job "+name+"?", mgRun{label: "Scarta " + name, args: []string{"kill", name}, reload: true})
+		}
+	}
+	kids = append(kids, d.tableDots(gtx, g, []mgCol{{"Sessione", 0.28}, {"Stato", 0.26}, {"Cartella / comando", 0.46}}, 350, n, "sess",
 		"Nessuna sessione: creane una con + Nuova sessione.",
 		func(i int) []string {
-			s := list[i]
-			st := "staccata"
-			switch {
-			case s.Frozen:
-				st = "congelata"
-			case s.Attached == 1:
-				st = "1 collegato"
-			case s.Attached > 1:
-				st = fmt.Sprintf("%d collegati", s.Attached)
+			if i >= len(list) {
+				j := jobs[i-len(list)]
+				st := "finito (0)"
+				if j.ExitCode != 0 {
+					st = fmt.Sprintf("errore (%d)", j.ExitCode)
+				}
+				return []string{j.Name, st, j.Cmd}
 			}
-			return []string{s.Name, st, s.Cwd}
+			s := list[i]
+			return []string{s.Name, sessStateText(s), s.Cwd}
 		},
 		func(i int) []layout.Widget {
 			rb := &d.sessRows[i]
-			frz := "Congela"
+			if i >= len(list) {
+				return []layout.Widget{
+					g.smallTip(&rb.b[1], "Risultato", "Mostra l'uscita e il codice del job e lo toglie dal server (ptscry wait)", theme.chrome),
+					g.smallTip(&rb.b[3], "Scarta", "Elimina il risultato del job senza leggerlo (ptscry kill)", theme.warn),
+				}
+			}
+			frz, frzTip := "Congela", "Ferma i processi della sessione (SIGSTOP); si riprendono con Scongela"
 			if list[i].Frozen {
-				frz = "Scongela"
+				frz, frzTip = "Scongela", "Riprende i processi della sessione congelata (SIGCONT)"
 			}
 			return []layout.Widget{
-				g.smallButton(&rb.b[4], "Apri", theme.accent),
-				g.smallButton(&rb.b[0], "Stato", theme.chrome),
-				g.smallButton(&rb.b[1], "Risultato", theme.chrome),
-				g.smallButton(&rb.b[2], frz, theme.chrome),
-				g.smallButton(&rb.b[3], "Termina", theme.warn),
+				g.smallTip(&rb.b[4], "Apri", "Apre la sessione in una scheda e chiude questa finestra", theme.accent),
+				g.smallTip(&rb.b[0], "Stato", "In esecuzione o terminata, con il processo (ptscry status)", theme.chrome),
+				g.smallTip(&rb.b[1], "Risultato", "Aspetta la fine del comando e ne mostra il codice di uscita (ptscry wait)", theme.chrome),
+				g.smallTip(&rb.b[2], frz, frzTip, theme.chrome),
+				g.smallTip(&rb.b[3], "Termina", "Chiude la sessione: i suoi programmi ricevono l'hangup (ptscry kill)", theme.warn),
 			}
+		},
+		func(i int) mgDot {
+			rb := &d.sessRows[i]
+			if i >= len(list) {
+				j := jobs[i-len(list)]
+				if j.ExitCode != 0 {
+					return mgDot{theme.warn, fmt.Sprintf("Errore: il job e' terminato con il codice %d (%s)", j.ExitCode, reasonText(j.Reason)), &rb.b[5]}
+				}
+				return mgDot{theme.disabled, "Terminato correttamente (codice 0): il risultato aspetta di essere letto", &rb.b[5]}
+			}
+			c, tip := sessStateDot(list[i])
+			return mgDot{c, tip, &rb.b[5]}
 		}))
 	return kids
+}
+
+// reasonText: why a job ended, in words.
+func reasonText(r string) string {
+	switch r {
+	case "exited", "":
+		return "il comando e' uscito"
+	case "killed":
+		return "terminato da un comando"
+	}
+	return r
+}
+
+// sessStateText and sessStateDot: the state of a session in words and as an indicator.
+func sessStateText(s sessInfo) string {
+	switch {
+	case s.Frozen:
+		return "congelata"
+	case s.Attached > 0:
+		return fmt.Sprintf("in uso (%d)", s.Attached)
+	}
+	return "staccata"
+}
+
+func sessStateDot(s sessInfo) (color.NRGBA, string) {
+	idle := ""
+	if !s.Last.IsZero() {
+		idle = "; ultima attivita' " + s.Last.Local().Format("02/01 15:04")
+	}
+	switch {
+	case s.Frozen:
+		return theme.busy, "Congelata: i processi sono fermi (Scongela per riprenderli)" + idle
+	case s.Attached > 0:
+		return theme.ok, fmt.Sprintf("In uso: %d client collegati", s.Attached) + idle
+	}
+	return theme.accent, "Attiva e staccata: gira senza client collegati" + idle
+}
+
+// stateLegend explains the colours of the indicators.
+func stateLegend(gtx layout.Context, g *gui) layout.Dimensions {
+	items := []struct {
+		c color.NRGBA
+		t string
+	}{{theme.ok, "in uso"}, {theme.accent, "staccata"}, {theme.busy, "congelata"}, {theme.disabled, "terminata"}, {theme.warn, "errore"}}
+	var ch []layout.FlexChild
+	for _, it := range items {
+		it := it
+		ch = append(ch,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return dot(gtx, it.c, 9) }),
+			layout.Rigid(layout.Spacer{Width: 4}.Layout),
+			layout.Rigid(small(g, it.t)),
+			layout.Rigid(layout.Spacer{Width: 14}.Layout))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, ch...)
 }
 
 func (d *manageDialog) allSessionsTable(gtx layout.Context, g *gui) layout.FlexChild {
@@ -972,7 +1346,7 @@ func (d *manageDialog) allSessionsTable(gtx layout.Context, g *gui) layout.FlexC
 			d.ask("Fermare l'host di "+s.User+"? Tutte le sue sessioni terminano.", mgRun{label: "Ferma l'host di " + s.User, args: []string{"admin", "stop", s.User}, reload: true})
 		}
 	}
-	return d.table(gtx, g, []mgCol{{"Utente", 0.17}, {"Sessione", 0.20}, {"Collegati", 0.11}, {"Creata", 0.22}, {"Comando", 0.30}}, 170, len(list), "all",
+	return d.tableDots(gtx, g, []mgCol{{"Utente", 0.17}, {"Sessione", 0.20}, {"Collegati", 0.11}, {"Creata", 0.22}, {"Comando", 0.30}}, 170, len(list), "all",
 		"Nessuna sessione aperta su questo server.",
 		func(i int) []string {
 			s := list[i]
@@ -980,7 +1354,16 @@ func (d *manageDialog) allSessionsTable(gtx layout.Context, g *gui) layout.FlexC
 		},
 		func(i int) []layout.Widget {
 			rb := &d.allRows[i]
-			return []layout.Widget{g.smallButton(&rb.b[0], "Termina", theme.warn), g.smallButton(&rb.b[1], "Ferma l'host", theme.warn)}
+			return []layout.Widget{
+				g.smallTip(&rb.b[0], "Termina", "Chiude questa sessione dell'utente (ptscry admin kill)", theme.warn),
+				g.smallTip(&rb.b[1], "Ferma l'host", "Ferma l'host dell'utente: tutte le sue sessioni terminano (ptscry admin stop)", theme.warn)}
+		},
+		func(i int) mgDot {
+			rb := &d.allRows[i]
+			if n, _ := strconv.Atoi(list[i].Attached); n > 0 {
+				return mgDot{theme.ok, fmt.Sprintf("In uso: %d client collegati", n), &rb.b[5]}
+			}
+			return mgDot{theme.accent, "Attiva e staccata: nessun client collegato", &rb.b[5]}
 		})
 }
 
@@ -1028,7 +1411,7 @@ func (d *manageDialog) usersPage(gtx layout.Context, g *gui, mode string) []layo
 			d.ask(name+" non potra' piu' usare ptscry; le sue sessioni si chiudono al prossimo controllo.", mgRun{label: "Togli " + name, args: []string{"admin", "setup", "users", "remove", name}, reload: true})
 		}
 	}
-	kids := []layout.FlexChild{d.toolbar(gtx, g, g.smallButton(&d.addUser, "+ Aggiungi utente", theme.accent))}
+	kids := []layout.FlexChild{d.toolbar(gtx, g, g.smallTip(&d.addUser, "+ Aggiungi utente", "Mette un account esistente nel gruppo di accesso di ptscry (ptscry admin setup users add)", theme.accent))}
 	if about != "" {
 		kids = append(kids, g.row(gtx, small(g, about)))
 	}
@@ -1044,18 +1427,19 @@ func (d *manageDialog) usersPage(gtx layout.Context, g *gui, mode string) []layo
 		},
 		func(i int) []layout.Widget {
 			rb := &d.userRows[i]
-			adm := "Rendi admin"
+			adm, admTip := "Rendi admin", "Rende l'utente amministratore di ptscry (solo root o admin_root_groups)"
 			if list[i].Admin {
-				adm = "Togli admin"
+				adm, admTip = "Togli admin", "Toglie il ruolo di amministratore; l'utente resta (solo root o admin_root_groups)"
 			}
 			ws := []layout.Widget{
-				g.smallButton(&rb.b[0], "Chiavi", theme.chrome),
-				g.smallButton(&rb.b[1], adm, theme.chrome),
+				g.smallTip(&rb.b[0], "Chiavi", "Le chiavi SSH con cui l'utente entra dal front-end", theme.chrome),
+				g.smallTip(&rb.b[1], adm, admTip, theme.chrome),
 			}
 			if totp {
-				ws = append(ws, g.smallButton(&rb.b[2], "TOTP", theme.chrome))
+				ws = append(ws, g.smallTip(&rb.b[2], "TOTP", "Crea un nuovo segreto TOTP per il front-end (il vecchio non vale piu')", theme.chrome))
 			}
-			return append(ws, g.smallButton(&rb.b[3], "Verifica", theme.chrome), g.smallButton(&rb.b[4], "Togli", theme.warn))
+			return append(ws, g.smallTip(&rb.b[3], "Verifica", "Controlla configurazione e accesso di questo utente (ptscry check -u)", theme.chrome),
+				g.smallTip(&rb.b[4], "Togli", "L'utente non puo' piu' usare ptscry; le sue sessioni si chiudono al prossimo controllo", theme.warn))
 		}))
 	return kids
 }
@@ -1122,9 +1506,9 @@ func (d *manageDialog) keysPage(gtx layout.Context, g *gui) []layout.FlexChild {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(200), gtx.Dp(200)
 				return d.keyUser.Layout(gtx, g)
 			},
-			g.smallButton(&d.keyFile, "+ Da file .pub", theme.accent),
-			g.smallButton(&d.keyPaste, "+ Incolla", theme.input),
-			g.smallButton(&d.keyHome, "+ Dal suo ~/.ssh/authorized_keys", theme.input),
+			g.smallTip(&d.keyFile, "+ Da file .pub", "Aggiunge le chiavi pubbliche di un file .pub letto da questo computer", theme.accent),
+			g.smallTip(&d.keyPaste, "+ Incolla", "Aggiunge una chiave pubblica incollata (una riga ssh-ed25519 ...)", theme.input),
+			g.smallTip(&d.keyHome, "+ Dal suo ~/.ssh/authorized_keys", "Copia le chiavi che l'utente ha gia' nel suo ~/.ssh/authorized_keys sul server", theme.input),
 		),
 	}
 	empty := "Scegli l'utente."
@@ -1137,7 +1521,7 @@ func (d *manageDialog) keysPage(gtx layout.Context, g *gui) []layout.FlexChild {
 			return []string{strconv.Itoa(k.N), k.Type, k.Fingerprint, k.Comment}
 		},
 		func(i int) []layout.Widget {
-			return []layout.Widget{g.smallButton(&d.keyRows[i].b[0], "Rimuovi", theme.warn)}
+			return []layout.Widget{g.smallTip(&d.keyRows[i].b[0], "Rimuovi", "Toglie questa chiave: con essa non si entra piu' dal front-end", theme.warn)}
 		}))
 	return kids
 }
@@ -1197,7 +1581,11 @@ func (d *manageDialog) systemPage(gtx layout.Context, g *gui, mode string) []lay
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(170), gtx.Dp(170)
-											return g.smallButton(&d.sysBtn[i], a.label, bg)(gtx)
+											tip := a.about
+											if a.danger {
+												tip += " (chiede conferma)"
+											}
+											return g.smallTip(&d.sysBtn[i], a.label, tip, bg)(gtx)
 										}),
 										layout.Rigid(layout.Spacer{Width: 8}.Layout),
 										layout.Flexed(1, small(g, a.about)),
@@ -1355,9 +1743,9 @@ func (d *formDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 	}
 	kids = append(kids, g.row(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx,
-			layout.Rigid(g.smallButton(&d.can, "Annulla", theme.input)),
+			layout.Rigid(g.smallTip(&d.can, "Annulla", "Chiude senza fare nulla (Esc)", theme.input)),
 			layout.Rigid(layout.Spacer{Width: 8}.Layout),
-			layout.Rigid(g.smallButton(&d.ok, d.okLabel, bg)),
+			layout.Rigid(g.smallTip(&d.ok, d.okLabel, "Esegue l'operazione con i dati inseriti (Invio)", bg)),
 		)
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
@@ -1418,9 +1806,9 @@ func (d *msgDialog) Layout(gtx layout.Context, g *gui) layout.Dimensions {
 		}),
 		g.row(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart}.Layout(gtx,
-				layout.Rigid(g.smallButton(&d.copyBtn, "Copia", theme.input)),
+				layout.Rigid(g.smallTip(&d.copyBtn, "Copia", "Copia il testo negli appunti", theme.input)),
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
-				layout.Rigid(g.smallButton(&d.ok, "OK", theme.accent)),
+				layout.Rigid(g.smallTip(&d.ok, "OK", "Chiude il messaggio", theme.accent)),
 			)
 		}),
 	)

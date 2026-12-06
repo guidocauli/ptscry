@@ -217,6 +217,9 @@ func (g *gui) layoutMenu(gtx layout.Context, barH int, haveDialog bool) {
 	if m.width > 0 {
 		w = gtx.Dp(unit.Dp(m.width))
 	}
+	// wide enough for the longest item on one line (label, gap, shortcut),
+	// within the window: a label never wraps onto the row below
+	w = min(max(w, g.menuNaturalWidth(gtx)), gtx.Constraints.Max.X-gtx.Dp(8))
 	rowH := gtx.Dp(unit.Dp(28))
 	sepH := gtx.Dp(unit.Dp(9))
 	h := gtx.Dp(8)
@@ -273,6 +276,7 @@ func (g *gui) layoutMenu(gtx layout.Context, barH int, haveDialog bool) {
 			}
 			l := material.Label(g.th, 13, it.label)
 			l.Color = theme.fg
+			l.MaxLines = 1 // never on two lines: cut with an ellipsis if the window is narrower
 			switch {
 			case it.head:
 				l.Color = theme.accent
@@ -287,6 +291,7 @@ func (g *gui) layoutMenu(gtx layout.Context, barH int, haveDialog bool) {
 			}
 			k := material.Label(g.th, 12, it.key)
 			k.Color = theme.chromeText
+			k.MaxLines = 1
 			if !it.enabled {
 				k.Color = theme.disabled
 			} else if hot {
@@ -310,4 +315,30 @@ func (g *gui) layoutMenu(gtx layout.Context, barH int, haveDialog bool) {
 func op_offset(gtx layout.Context, p image.Point) func() {
 	st := op.Offset(p).Push(gtx.Ops)
 	return st.Pop
+}
+
+// menuNaturalWidth measures the widest item of the open menu: label and
+// shortcut on one line, with the insets of the rows.
+func (g *gui) menuNaturalWidth(gtx layout.Context) int {
+	mg := gtx
+	mg.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	macro := op.Record(gtx.Ops) // measured only, never drawn
+	w := 0
+	for _, it := range g.menu.items {
+		if it.sep {
+			continue
+		}
+		l := material.Label(g.th, 13, it.label)
+		if it.head {
+			l.Font.Weight = font.Bold
+		}
+		lw := l.Layout(mg).Size.X + gtx.Dp(8+4) // left inset, a little air
+		if it.key != "" {
+			k := material.Label(g.th, 12, it.key)
+			lw += k.Layout(mg).Size.X + gtx.Dp(8+24) // right inset, gap
+		}
+		w = max(w, lw+gtx.Dp(8)) // the row is inset 4 on each side
+	}
+	macro.Stop()
+	return w
 }

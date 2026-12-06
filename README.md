@@ -259,6 +259,9 @@ allega a una **bozza** di release, da pubblicare a mano. Le note vengono da `doc
 
 Note complete di ogni versione in [docs/release-notes/](docs/release-notes/).
 
+- **0.7.8** (in preparazione): Gestione ptscry con indicatori di stato del server e delle sessioni e tooltip su
+  pulsanti e indicatori; voci dei menu che non vanno più a capo; errori del server non più mostrati come "nessuna
+  sessione". [Note](docs/release-notes/v0.7.8.md)
 - **0.7.7** (GUI 0.9.5, TUI 0.7.7, 30 novembre 2026): file PAM con la riga `auth` per `pam_setcred`. Senza, le sessioni fallivano su Arch,
   Fedora, RHEL, AlmaLinux e Rocky ("cannot set up the session"). I file esistenti vengono riparati; il messaggio di
   errore dice quale passo è fallito. [Note](docs/release-notes/v0.7.7.md)
