@@ -5,7 +5,7 @@ computer) ritrovando la sessione; ogni accesso e ogni sessione sono scritti da u
 con manomissioni rilevabili, e le sessioni possono essere registrate. Con un client grafico (ptscry-gui: Linux, Windows,
 macOS), uno su terminale (ptscry-tui) e uno a riga di comando. Nome: **pt**(y) + **scry** (osservare a distanza).
 
-Versione corrente: **0.7.7** (GUI 0.9.5, TUI 0.7.7). Le note di ogni versione sono al cap. 7.
+Versione corrente: **0.7.8** (GUI 0.9.6, TUI 0.7.8). Le note di ogni versione sono al cap. 7.
 Manuale: [docs/MANUALE.md](docs/MANUALE.md) · GUI: [docs/GUIDA-GUI.md](docs/GUIDA-GUI.md), [docs/GUI.md](docs/GUI.md) ·
 sicurezza: [docs/ISO27001.md](docs/ISO27001.md), [docs/REDTEAM.md](docs/REDTEAM.md) · SIEM: [docs/SIEM.md](docs/SIEM.md) ·
 `man ptscry`, `man ptscry.conf`, `man ptscry-gui`, `man ptscry-tui`.
@@ -74,7 +74,7 @@ sicurezza: [docs/ISO27001.md](docs/ISO27001.md), [docs/REDTEAM.md](docs/REDTEAM.
 - ptscry è una **misura tecnica**. Un'organizzazione può sceglierla, nella propria valutazione e nel proprio trattamento del rischio (punti 6.1.2 e 6.1.3), per attuare *in parte* alcuni controlli dell'Appendice A (93 controlli in quattro temi).
   - La scelta, la sua giustificazione e i limiti accettati vanno nella Dichiarazione di Applicabilità (SoA).
   - Le indicazioni di attuazione sono in ISO/IEC 27002:2022.
-- Le affermazioni riguardano la versione 0.7.7. Sono verificate sul codice e, dove indicato, da test automatici che chiunque può rieseguire (`tests/`, `make test`, `make e2e`). I controlli sono citati con numero e titolo dell'edizione 2022.
+- Le affermazioni riguardano la versione 0.7.8. Sono verificate sul codice e, dove indicato, da test automatici che chiunque può rieseguire (`tests/`, `make test`, `make e2e`). I controlli sono citati con numero e titolo dell'edizione 2022.
 - Non è un parere legale e non sostituisce la valutazione del responsabile della sicurezza, del DPO o di un consulente.
 - **Che cosa ptscry *non* fa per gli stessi controlli è al cap. 2.2**: le due parti vanno lette insieme.
 
@@ -259,7 +259,7 @@ allega a una **bozza** di release, da pubblicare a mano. Le note vengono da `doc
 
 Note complete di ogni versione in [docs/release-notes/](docs/release-notes/).
 
-- **0.7.8** (in preparazione): ptscry-tui molto più veloce (output 3 volte più rapido, eco dei tasti senza attesa del
+- **0.7.8** (GUI 0.9.6, TUI 0.7.8, 6 dicembre 2026): ptscry-tui molto più veloce (output 3 volte più rapido, eco dei tasti senza attesa del
   frame, quasi nessuna CPU a riposo; anche la GUI con scrollback lungo); Gestione ptscry con indicatori di stato del
   server e delle sessioni e tooltip su pulsanti e indicatori; voci dei menu che non vanno più a capo; errori del server
   non più mostrati come "nessuna sessione". [Note](docs/release-notes/v0.7.8.md)
