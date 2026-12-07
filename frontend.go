@@ -182,9 +182,20 @@ func (fe *frontend) ask(hl hello) (okReply, error) {
 // ------------------------------------------------------------------ listener
 
 func (fe *frontend) listen() error {
-	ln, err := net.Listen("tcp", fe.in.Listen)
-	if err != nil {
-		return err
+	addrs := fe.in.Addrs
+	if len(addrs) == 0 {
+		addrs = []string{fe.in.Listen} // an init from an older monitor
+	}
+	var lns []net.Listener
+	for _, a := range addrs {
+		ln, err := net.Listen("tcp", a)
+		if err != nil {
+			for _, l := range lns {
+				l.Close()
+			}
+			return err
+		}
+		lns = append(lns, ln)
 	}
 	if fe.in.Seccomp {
 		// Everything the front-end needs from files is already in memory.
@@ -199,6 +210,14 @@ func (fe *frontend) listen() error {
 		}
 	}
 	go fe.reportLoop()
+	for _, ln := range lns[1:] {
+		go fe.acceptLoop(ln)
+	}
+	fe.acceptLoop(lns[0])
+	return nil
+}
+
+func (fe *frontend) acceptLoop(ln net.Listener) {
 	for {
 		nc, err := ln.Accept()
 		if err != nil {

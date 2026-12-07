@@ -13,10 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 var keyLineRe = regexp.MustCompile(`^\s*#?\s*([a-z_]+)\s*=`)
@@ -158,4 +161,128 @@ func setupFrontend(w io.Writer) error {
 	fmt.Fprintf(w, "  ufw allow %s/tcp                                                    (Ubuntu)\n", port)
 	fmt.Fprintln(w, "Then give each user a public key: ptscry setup keys add USER FILE   (and check: ptscry check -u USER)")
 	return nil
+}
+
+// frontendSetupTo is "setup frontend show | listen LIST", by root on the
+// command line (cli) or through the monitor (an administrator, ptscry-gui).
+func frontendSetupTo(w io.Writer, cfgPath string, g config, args []string, cli bool) error {
+	switch {
+	case len(args) == 1 && args[0] == "show":
+		frontendShow(w, g)
+		return nil
+	case len(args) >= 2 && args[0] == "listen":
+		val := strings.Join(args[1:], " ")
+		es, err := parseListen(val)
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			if p, _ := strconv.Atoi(e.port); p < 1024 {
+				return fmt.Errorf("port %s is privileged: the front-end runs without privileges and cannot bind it (use 1024 or above, e.g. 2222)", e.port)
+			}
+		}
+		val = formatListen(es)
+		if val == g.FrontendListen {
+			fmt.Fprintf(w, "frontend_listen = %s (unchanged)\n", val)
+			return nil
+		}
+		if err := setConfigKey(cfgPath, "frontend_listen", val, func(c config) bool { return c.FrontendListen == val }); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s: frontend_listen = %s (previous file: %s.bak)\n", cfgPath, val, cfgPath)
+		if _, notes, err := resolveListen(es); err != nil {
+			fmt.Fprintf(w, "note: %v\n", err)
+		} else {
+			for _, n := range notes {
+				fmt.Fprintf(w, "note: %s\n", n)
+			}
+		}
+		if !g.Frontend {
+			fmt.Fprintln(w, "the front-end is off (frontend = no): it will listen there once turned on (ptscry setup frontend)")
+		}
+		if cli {
+			reloadMonitor(w)
+		} // through the monitor: it reloads itself after the reply is built
+		fmt.Fprintf(w, "open the port in the firewall if needed: %s/tcp\n", strings.Join(listenPorts(es), "/tcp, "))
+		return nil
+	}
+	return errors.New("usage: setup frontend show | setup frontend listen HOST:PORT|:PORT|%INTERFACE:PORT[,...]")
+}
+
+// frontendShow prints, one item per line (ptscry-gui reads it):
+//
+//	frontend yes|no
+//	listen <frontend_listen>
+//	bound <addr>...          the addresses it is listening on now
+//	note <text>
+//	iface <name> up|down <addr>...
+func frontendShow(w io.Writer, g config) {
+	on := "no"
+	if g.Frontend {
+		on = "yes"
+	}
+	fmt.Fprintf(w, "frontend %s\n", on)
+	fmt.Fprintf(w, "listen %s\n", g.FrontendListen)
+	if es, err := parseListen(g.FrontendListen); err == nil {
+		addrs, notes, _ := resolveListen(es)
+		var bound []string
+		if g.Frontend {
+			for _, a := range addrs {
+				if c, err := net.DialTimeout("tcp", localDialAddr(a), 500*time.Millisecond); err == nil {
+					c.Close()
+					bound = append(bound, a)
+				}
+			}
+		}
+		fmt.Fprintf(w, "bound %s\n", strings.Join(bound, " "))
+		for _, n := range notes {
+			fmt.Fprintf(w, "note %s\n", n)
+		}
+	}
+	for _, l := range interfacesReport() {
+		fmt.Fprintln(w, l)
+	}
+}
+
+// setConfigKey sets key = value in [global] of the configuration file: the
+// new text must parse and satisfy ok before it replaces the file (the old one
+// is kept as .bak).
+func setConfigKey(path, key, value string, ok func(config) bool) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	next := setGlobalKey(string(raw), key, value)
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(next), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	cf, err := parseConfigFile(tmp)
+	if err == nil && !ok(cf.resolve("", nil)) {
+		err = fmt.Errorf("%s did not take the new value", key)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("could not change %s in %s: %v", key, path, err)
+	}
+	_ = os.WriteFile(path+".bak", raw, fi.Mode().Perm())
+	return os.Rename(tmp, path)
+}
+
+// reloadMonitor asks the running monitor (systemd unit) to read its
+// configuration again.
+func reloadMonitor(w io.Writer) {
+	if out, err := exec.Command("systemctl", "is-active", "ptscry-monitor").Output(); err == nil && strings.TrimSpace(string(out)) == "active" {
+		if out, err := exec.Command("systemctl", "reload", "ptscry-monitor").CombinedOutput(); err != nil {
+			fmt.Fprintf(w, "systemctl reload ptscry-monitor: %v %s\n", err, strings.TrimSpace(string(out)))
+		} else {
+			fmt.Fprintln(w, "monitor: configuration reloaded")
+		}
+	} else {
+		fmt.Fprintln(w, "monitor: not running (the change applies when it starts)")
+	}
 }

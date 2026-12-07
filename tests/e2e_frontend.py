@@ -513,6 +513,69 @@ try:
     check(r.returncode == 0, "re-exec is not refused because of the front-end settings " + r.stderr.strip()[-200:])
     write_conf(); os.kill(mon.pid, signal.SIGHUP); time.sleep(2)
 
+    print("== frontend_listen: several addresses, an interface, setup frontend listen/show")
+    def listening(host, port):
+        try:
+            c = socket.create_connection((host, port), 2); b = c.recv(64); c.close(); return b.startswith(b"SSH-2.0")
+        except OSError:
+            return False
+    def wait_listen(host, port, want=True, secs=12):
+        for _ in range(int(secs / 0.2)):
+            if listening(host, port) == want: return True
+            time.sleep(0.2)
+        return False
+    P2, P3 = free_port(), free_port()
+    lo = "lo"
+    v6 = os.path.exists("/proc/net/if_inet6") and " lo" in open("/proc/net/if_inet6").read()
+    r = sh(BIN, "setup", "frontend", "listen", f"127.0.0.1:{PORT}, %{lo}:{P2}", env=ENV)
+    check(r.returncode == 0 and f"frontend_listen = 127.0.0.1:{PORT}, %lo:{P2}" in r.stdout and os.path.exists(CONF + ".bak"),
+          "setup frontend listen writes the list (old file kept as .bak): " + (r.stdout + r.stderr).strip()[-300:])
+    starts = len(find_events("frontend_start"))
+    os.kill(mon.pid, signal.SIGHUP)
+    check(wait_listen("127.0.0.1", P2), "the front-end listens on the addresses of the interface (127.0.0.1)")
+    check(wait_listen("127.0.0.1", PORT), "and still on the first address")
+    if v6:
+        check(listening("::1", P2), "the IPv6 address of the interface too (::1)")
+    ev = find_events("frontend_start")
+    check(len(ev) > starts and f"127.0.0.1:{P2}" in ev[-1].get("addrs", ""), "frontend_start records the addresses bound: " + str(ev[-1:])[:300])
+    r = sh(BIN, "setup", "frontend", "show", env=ENV)
+    out = r.stdout
+    check(r.returncode == 0 and "frontend yes" in out and f"listen 127.0.0.1:{PORT}, %lo:{P2}" in out and f"127.0.0.1:{P2}" in out.split("bound", 1)[1].split("\n")[0]
+          and "iface lo up 127.0.0.1" in out, "setup frontend show: the setting, what is bound, the interfaces: " + out[:400])
+    before = open(CONF).read()
+    for bad, why in ((":80", "privileged"), (f":{P3}, 127.0.0.1:{P3}", "every address"), ("%eth0", "NAME:PORT"), ("nonsense", "HOST:PORT")):
+        r = sh(BIN, "setup", "frontend", "listen", bad, env=ENV)
+        check(r.returncode != 0 and why in (r.stdout + r.stderr), f"setup frontend listen {bad!r} refused ({why}): " + (r.stdout + r.stderr).strip()[-200:])
+    check(open(CONF).read() == before, "a refused list leaves the configuration as it was")
+    # an interface that does not exist: the rest works, check warns
+    r = sh(BIN, "setup", "frontend", "listen", f"127.0.0.1:{PORT}, %nosuchif0:{P3}", env=ENV)
+    os.kill(mon.pid, signal.SIGHUP)
+    check(r.returncode == 0 and "nosuchif0 does not exist" in r.stdout, "a missing interface is accepted with a note: " + r.stdout[-200:])
+    check(wait_listen("127.0.0.1", P2, want=False) and wait_listen("127.0.0.1", PORT, secs=3), "the front-end moves to the new list at once (the old address is closed)")
+    r = sh(BIN, "check", "-c", CONF, env=ENV)
+    check("nosuchif0 does not exist" in r.stdout and f"front-end is listening on 127.0.0.1:{PORT}" in r.stdout, "check reports the missing interface and what listens: " + "".join(l for l in r.stdout.splitlines(True) if "front" in l or "nosuch" in l)[-600:])
+
+    print("== frontend_listen through the monitor (ptscry-gui): administrators")
+    sh("groupadd", "-f", "ptscry_ta"); sh("usermod", "-aG", "ptscry_ta", "pt_bob")
+    write_conf("admin_group = ptscry_ta"); os.kill(mon.pid, signal.SIGHUP); time.sleep(2)
+    asbob = ["setpriv", "--reuid=pt_bob", "--regid=pt_bob", "--init-groups", BIN]
+    r = sh(*asbob, "admin", "setup", "frontend", "show", env=ENV)
+    check(r.returncode == 0 and "frontend yes" in r.stdout and "iface lo" in r.stdout, "an administrator reads where the front-end listens: " + (r.stdout + r.stderr)[-200:])
+    r = sh(*asbob, "admin", "setup", "frontend", "listen", f"127.0.0.1:{P3}", env=ENV)
+    check(r.returncode != 0 and "admin_setup" in (r.stdout + r.stderr), "but cannot change it with the default admin_setup: " + (r.stdout + r.stderr)[-200:])
+    r = sh("setpriv", "--reuid=pt_alice", "--regid=pt_alice", "--init-groups", BIN, "admin", "setup", "frontend", "show", env=ENV)
+    check(r.returncode != 0, "a user who is not an administrator cannot even read it")
+    write_conf("admin_group = ptscry_ta\nadmin_setup = users keys frontend"); os.kill(mon.pid, signal.SIGHUP); time.sleep(2)
+    r = sh(*asbob, "admin", "setup", "frontend", "listen", f"127.0.0.1:{PORT},127.0.0.1:{P3}", env=ENV)
+    check(r.returncode == 0 and "configuration reloaded" in r.stdout, "with admin_setup = ... frontend the administrator changes it, the monitor reloads: " + (r.stdout + r.stderr)[-300:])
+    check(wait_listen("127.0.0.1", P3) and listening("127.0.0.1", PORT), "the front-end listens on the new address without a manual reload")
+    check(has_event("admin_setup", admin="pt_bob", ok=True), "the change is audited with the administrator's name")
+    r = sh(*asbob, "admin", "setup", "frontend", "listen", ":80", env=ENV)
+    check(r.returncode != 0 and "privileged" in (r.stdout + r.stderr), "a privileged port is refused through the monitor too")
+    write_conf(); os.kill(mon.pid, signal.SIGHUP)
+    check(wait_listen("127.0.0.1", P3, want=False) and wait_listen("127.0.0.1", PORT), "back to the original setting")
+    sh("groupdel", "ptscry_ta")
+
     print("== monitor failure closes the front-end too")
     os.kill(mon.pid, signal.SIGKILL); mon.wait()
     time.sleep(1.5)
@@ -536,7 +599,7 @@ finally:
     sh("pkill", "-9", "-u", FE)
     for u in USERS: sh("userdel", "-r", u)
     sh("userdel", FE)
-    sh("groupdel", "ptscry_t")
+    sh("groupdel", "ptscry_t"); sh("groupdel", "ptscry_ta")
     print("\nfiles:", ROOT)
 
 print("\nRESULT:", "ALL PASSED" if not fails else f"{len(fails)} FAILED")

@@ -14,7 +14,6 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"net"
 	"os"
 	"os/user"
 	"regexp"
@@ -65,7 +64,7 @@ type config struct {
 	AccessGroup         string // members may use ptscry (empty = everybody)
 	AllowRoot           bool   // root may use ptscry locally without being in AccessGroup (allow_root, default yes)
 	AdminGroup          string // members may use "admin" operations (root always may)
-	AdminSetup          string // what admin_group may change through the monitor: "users keys" (default), "users", "keys", "no"
+	AdminSetup          string // what admin_group may change through the monitor: a list of users, keys, frontend ("users keys" by default), or "no"
 	// AdminRootGroups: groups (local or from LDAP/FreeIPA) whose members are
 	// administrators of ptscry with root's authority: every admin operation,
 	// admin setup without limits, the membership of admin_group. Set by root
@@ -81,7 +80,7 @@ type config struct {
 
 	// Integrated SSH front-end (see frontend.go). All global-only.
 	Frontend         bool          // run the front-end
-	FrontendListen   string        // host:port
+	FrontendListen   string        // HOST:PORT, :PORT or %IFACE:PORT, comma separated (fe_listen.go)
 	FrontendUser     string        // unprivileged account the front-end runs as
 	FrontendHostKey  string        // SSH host key (read by the monitor, passed to the front-end)
 	FrontendCAKeys   string        // file with trusted user CA public keys ("none" = no certificates)
@@ -282,10 +281,11 @@ func (c *config) set(key, val string, scoped bool) error {
 			c.FrontendTOTP = b
 		}
 	case "frontend_listen":
-		if _, port, err := net.SplitHostPort(val); err != nil || port == "" {
-			return fmt.Errorf("frontend_listen must be host:port (e.g. :2222)")
+		es, err := parseListen(val)
+		if err != nil {
+			return err
 		}
-		c.FrontendListen = val
+		c.FrontendListen = formatListen(es)
 	case "frontend_user":
 		if !pamNameRe.MatchString(val) {
 			return fmt.Errorf("frontend_user %q is not a valid account name", val)
@@ -394,16 +394,27 @@ func (c *config) set(key, val string, scoped bool) error {
 	case "audit_log":
 		c.AuditLog = val
 	case "admin_setup":
-		v := strings.Join(strings.Fields(strings.ToLower(strings.ReplaceAll(val, ",", " "))), " ")
-		switch v {
-		case "users keys", "keys users":
-			v = "users keys"
-		case "users", "keys", "no", "none", "off":
-			if v == "none" || v == "off" {
-				v = "no"
+		// any of users, keys, frontend (comma or space separated), or no
+		ws := strings.Fields(strings.ToLower(strings.ReplaceAll(val, ",", " ")))
+		var v string
+		if len(ws) == 1 && (ws[0] == "no" || ws[0] == "none" || ws[0] == "off") {
+			v = "no"
+		} else {
+			var set []string
+			for _, part := range []string{"users", "keys", "frontend"} {
+				if contains(ws, part) {
+					set = append(set, part)
+				}
 			}
-		default:
-			return fmt.Errorf("admin_setup wants users, keys, \"users keys\" or no")
+			for _, w := range ws {
+				if !contains(set, w) {
+					return fmt.Errorf("admin_setup wants users, keys, frontend (a list) or no")
+				}
+			}
+			if len(set) == 0 {
+				return fmt.Errorf("admin_setup wants users, keys, frontend (a list) or no")
+			}
+			v = strings.Join(set, " ")
 		}
 		c.AdminSetup = v
 	case "audit_group":

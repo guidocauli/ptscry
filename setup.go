@@ -36,6 +36,11 @@ import (
 const setupUsage = `ptscry setup                         text wizard (users, keys, front-end)
 ptscry setup frontend                turn the SSH front-end on: account, host key, key directory,
                                      "frontend = yes" in the configuration, reload of the monitor
+ptscry setup frontend show           where it listens (frontend_listen, the addresses now bound,
+                                     the network interfaces of this computer)
+ptscry setup frontend listen LIST    change frontend_listen and reload the monitor; LIST: HOST:PORT,
+                                     :PORT (every address) or %INTERFACE:PORT, comma separated
+                                     (e.g. "127.0.0.1:2222, %eth0:2222")
 ptscry setup users                   wizard for the users
 ptscry setup users list              members of access_group and admin_group
 ptscry setup users add [-admin] [-create] [-shell PATH] USER...
@@ -67,9 +72,19 @@ func cmdSetup(args []string) error {
 		}
 		return setupKeys(args[1:])
 	case "frontend":
+		if len(args) > 1 {
+			if err := needRoot("change the front-end"); err != nil {
+				return err
+			}
+			g, err := setupConfig()
+			if err != nil {
+				return err
+			}
+			return frontendSetupTo(os.Stdout, configPath(), g, args[1:], true)
+		}
 		return setupFrontend(os.Stdout)
 	case "-h", "help", "--help":
-		fmt.Println(setupUsage)
+		_, _ = os.Stdout.WriteString(setupUsage + "\n")
 		return nil
 	}
 	return fmt.Errorf("unknown setup command %q\n%s", args[0], setupUsage)
@@ -558,7 +573,7 @@ type setupCaller struct {
 // keys as text). An administrator who is not root has limits (adminSetupAllowed).
 func runSetupForAdmin(cfgPath string, args []string, text string, caller setupCaller) (string, error) {
 	if len(args) < 2 {
-		return "", errors.New("usage: admin setup users|keys ...")
+		return "", errors.New("usage: admin setup users|keys|frontend ...")
 	}
 	g, err := setupConfigAt(cfgPath)
 	if err != nil {
@@ -576,8 +591,10 @@ func runSetupForAdmin(cfgPath string, args []string, text string, caller setupCa
 		err = setupUsersTo(&b, g, args[1:], callerRoot)
 	case "keys", "key":
 		err = setupKeysTo(&b, g, args[1:], strings.NewReader(text), false)
+	case "frontend":
+		err = frontendSetupTo(&b, cfgPath, g, args[1:], false)
 	default:
-		err = fmt.Errorf("admin setup: unknown part %q (users or keys)", args[0])
+		err = fmt.Errorf("admin setup: unknown part %q (users, keys or frontend)", args[0])
 	}
 	return b.String(), err
 }
@@ -943,6 +960,9 @@ func adminSetupAllowed(g config, args []string, caller string) error {
 	}
 	if part == "key" {
 		part = "keys"
+	}
+	if part == "frontend" && len(args) >= 2 && args[1] == "show" {
+		return nil // reading where the front-end listens changes nothing
 	}
 	allowed := false
 	for _, p := range strings.Fields(g.AdminSetup) {

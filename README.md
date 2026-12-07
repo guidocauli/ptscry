@@ -32,7 +32,8 @@ sicurezza: [docs/ISO27001.md](docs/ISO27001.md), [docs/REDTEAM.md](docs/REDTEAM.
   (`pam_loginuid`, `pam_limits`, HBAC di FreeIPA sul servizio `ptscry`).
 - Accesso con **OpenSSH** (anche in modalità *bastion*, `ForceCommand ptscry login`, che confina un gruppo dentro
   ptscry) oppure con il **front-end SSH integrato**: processo separato senza privilegi, confinato da seccomp (x86-64),
-  con chiavi ed25519 o FIDO2, certificati a breve durata e TOTP verificato dal monitor.
+  con chiavi ed25519 o FIDO2, certificati a breve durata e TOTP verificato dal monitor; in ascolto su tutti gli
+  indirizzi o solo su quelli e sulle schede di rete scelti (`frontend_listen`, anche dalla GUI).
 - Politica per utente e gruppo (`access_group`, `enabled`, limiti di sessioni, inattività, durata massima, comandi
   consentiti), riapplicata alle sessioni in corso almeno una volta al minuto.
 - Amministrazione senza sudo per i gruppi delegati (`admin_group`, `admin_root_groups`): sessioni di tutti, utenti,
@@ -92,7 +93,7 @@ sicurezza: [docs/ISO27001.md](docs/ISO27001.md), [docs/REDTEAM.md](docs/REDTEAM.
 | **8.6** Gestione della capacità; **8.9** Gestione della configurazione | Limiti per utente e globali, durata massima, inattività, rate limit, tetto alle registrazioni. Il monitor rifiuta programma e configurazione scrivibili da altri che root; una configurazione errata è rifiutata alla ricarica e prima di un aggiornamento sul posto. |
 | **8.17** Sincronizzazione degli orologi | Gli orari sono in UTC; `ptscry check` verifica che l'orologio sia sincronizzato (NTP). |
 | **8.24** Uso della crittografia | SHA-256 per la catena; HMAC-SHA256 con chiavi a evoluzione unidirezionale per il sigillo; per il front-end SSH solo curve25519, chacha20-poly1305 o AES-GCM e chiavi ed25519 (anche FIDO2). Lo stato del sigillo deve essere di root, 0600, in una directory 0700 (il monitor rifiuta altrimenti); il percorso predefinito, `/var/lib/ptscry`, è fuori dalla directory del registro. |
-| **8.20** Sicurezza delle reti | Il monitor non apre porte di rete. Il front-end, se attivato, è un processo separato e senza privilegi, confinato da seccomp (solo x86-64), con limiti di frequenza e senza inoltri di porte, X11 o agent. |
+| **8.20** Sicurezza delle reti | Il monitor non apre porte di rete. Il front-end, se attivato, è un processo separato e senza privilegi, confinato da seccomp (solo x86-64), con limiti di frequenza e senza inoltri di porte, X11 o agent. Gli indirizzi e le schede di rete su cui ascolta si limitano con `frontend_listen`; `ptscry check` segnala l'ascolto su tutte le interfacce. |
 
 **Ordinamento italiano: che cosa offre.**
 - **Amministratori di sistema** (provvedimento generale del Garante del 27 novembre 2008, modificato il 25 giugno 2009,
@@ -259,6 +260,8 @@ allega a una **bozza** di release, da pubblicare a mano. Le note vengono da `doc
 
 Note complete di ogni versione in [docs/release-notes/](docs/release-notes/).
 
+- **0.7.9** (in preparazione): front-end SSH in ascolto su più indirizzi e su schede di rete (`%eth0:2222`), da
+  `ptscry setup frontend listen` o dalla GUI (Gestione ptscry → Sistema → Porta e indirizzi). [Note](docs/release-notes/v0.7.9.md)
 - **0.7.8** (GUI 0.9.6, TUI 0.7.8, 6 dicembre 2026): ptscry-tui molto più veloce (output 3 volte più rapido, eco dei tasti senza attesa del
   frame, quasi nessuna CPU a riposo; anche la GUI con scrollback lungo); Gestione ptscry con indicatori di stato del
   server e delle sessioni e tooltip su pulsanti e indicatori; voci dei menu che non vanno più a capo; errori del server

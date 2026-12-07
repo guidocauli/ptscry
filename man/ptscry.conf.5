@@ -85,9 +85,10 @@ Non vale per il front-end SSH, dove anche root deve essere nel gruppo.
 .B admin_group = \fIgruppo\fB
 chi puo' usare \fBptscry admin\fR. Root puo' sempre.
 .TP
-.B admin_setup = users keys\fR|\fBusers\fR|\fBkeys\fR|\fBno
+.B admin_setup = \fIelenco di\fB users\fR, \fBkeys\fR, \fBfrontend\fR | \fBno
 cosa possono cambiare i membri di admin_group con \fBptscry admin setup\fR (e dalla GUI) senza sudo: gli utenti di
-ptscry, le chiavi del front-end, entrambi (default) o niente. Mai account di sistema (\fB\-create\fR, \fB\-shell\fR, UID
+ptscry, le chiavi del front-end, dove ascolta il front-end (\fBfrontend_listen\fR); default \fBusers keys\fR,
+\fBno\fR = niente. Leggere dove ascolta il front-end (\fBadmin setup frontend show\fR) e' sempre permesso. Mai account di sistema (\fB\-create\fR, \fB\-shell\fR, UID
 sotto UID_MIN) ne' root, e non chi amministra ptscry (\fB\-admin\fR, togliere un amministratore): lo decidono root e
 admin_root_groups. Nessun altro controllo sui gruppi: chi e' in sudo, wheel, docker o admin_group lo decide
 l'amministratore del sistema, come in Unix. Una chiave permette di entrare come quell'utente, chiunque sia: le
@@ -111,8 +112,13 @@ shell: account, credenziali e sessione (\fBpam_loginuid\fR, \fBpam_limits\fR, HB
 .B frontend = yes|no
 avvia il front-end SSH: un processo non privilegiato che ascolta su TCP (vedi \fBMANUALE.md\fR 3.5).
 .TP
-.B frontend_listen = \fIhost:porta\fB
-indirizzo di ascolto (default \fB:2222\fR; le porte sotto 1024 non sono possibili).
+.B frontend_listen = \fIvoce\fR[\fB,\fR \fIvoce\fR...]
+dove ascolta (default \fB:2222\fR): un elenco, separato da virgole o spazi, di \fIhost:porta\fR (un indirizzo,
+\fB[2001:db8::1]:2222\fR, o un nome), \fB:\fR\fIporta\fR (tutti gli indirizzi, IPv4 e IPv6) o \fB%\fR\fIscheda:porta\fR
+(tutti gli indirizzi di una scheda di rete, es. \fB%eth0:2222\fR, riletti ogni minuto: un indirizzo nuovo o cambiato,
+DHCP o SLAAC, si segue senza reload; una scheda spenta o senza indirizzo viene saltata). \fB:\fR\fIporta\fR non si
+combina con altre voci sulla stessa porta. Le porte sotto 1024 non sono possibili (il front-end non ha privilegi).
+Si cambia anche con \fBptscry setup frontend listen\fR o dalla GUI (Gestione ptscry → Sistema → Porta e indirizzi).
 .TP
 .B frontend_user = \fIaccount\fB
 account di servizio dedicato (default \fBptscry\-fe\fR): niente shell di login, fuori da access_group e admin_group.

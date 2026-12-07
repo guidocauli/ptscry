@@ -626,7 +626,9 @@ func (m *monitor) reload() {
 		return
 	}
 	if ng.Frontend {
-		if _, _, err := buildFeInit(ng); err != nil {
+		// an interface with no address yet does not stop the reload: the
+		// front-end starts once it has one
+		if _, _, err := buildFeInit(ng); err != nil && !errors.Is(err, errNoListenAddr) {
 			m.audit.log("config_reload_failed", fields{"error": "frontend: " + clip(err.Error(), 300)})
 			return
 		}
@@ -792,9 +794,9 @@ func validOpFields(hl *hello) error {
 		}
 	}
 	if hl.Op == "admin-setup" {
-		// "setup users|keys ...": the arguments in Cmd, the keys (if any) in Text
-		if len(hl.Cmd) < 2 || len(hl.Cmd) > 32 || (hl.Cmd[0] != "users" && hl.Cmd[0] != "keys") {
-			return errors.New("admin setup wants users|keys and their arguments")
+		// "setup users|keys|frontend ...": the arguments in Cmd, the keys (if any) in Text
+		if len(hl.Cmd) < 2 || len(hl.Cmd) > 32 || (hl.Cmd[0] != "users" && hl.Cmd[0] != "keys" && hl.Cmd[0] != "frontend") {
+			return errors.New("admin setup wants users|keys|frontend and their arguments")
 		}
 		if hl.Name != "" || hl.User != "" || len(hl.Env) > 0 || hl.ReadOnly || hl.Create || hl.Detached || hl.Job || hl.Remove {
 			return errors.New("unexpected fields in request")
@@ -1599,10 +1601,17 @@ func (m *monitor) handleAdmin(fc *framed, hl *hello, cred *syscall.Ucred, req ui
 		if err != nil {
 			f["error"] = clip(err.Error(), 512)
 		}
+		if len(hl.Cmd) > 1 && hl.Cmd[0] == "frontend" && hl.Cmd[1] == "listen" {
+			f["result"] = clip(out, 1024)
+		}
 		m.audit.log("admin_setup", f)
 		if err != nil {
 			replyErr(fc, strings.TrimSpace(out+"\n"+err.Error()))
 			return
+		}
+		if len(hl.Cmd) > 1 && hl.Cmd[0] == "frontend" && hl.Cmd[1] == "listen" && !strings.Contains(out, "(unchanged)") {
+			m.reload() // the new addresses: the front-end restarts on them
+			out += "monitor: configuration reloaded\n"
 		}
 		_ = replyOK(fc, okReply{Message: "done", Text: out})
 

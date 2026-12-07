@@ -206,6 +206,12 @@ Esegue il monitor (richiede root). Normalmente lo avvia systemd. Con \fB\-t\fR c
 \fBfrontend = yes\fR in ptscry.conf (verificato prima di scriverlo; il vecchio file resta come .bak), reload del monitor;
 indica la porta da aprire nel firewall. Ripeterlo non cambia nulla.
 .TP
+.B setup frontend show\fR | \fBlisten\fR \fIelenco\fR
+(root; per admin_group \fBadmin setup frontend ...\fR) \fBshow\fR: dove ascolta il front-end (\fBfrontend_listen\fR,
+gli indirizzi in ascolto ora, le schede di rete con i loro indirizzi). \fBlisten\fR: cambia \fBfrontend_listen\fR
+(es. \fB"127.0.0.1:2222, %eth0:2222"\fR), verificato prima di scriverlo (il vecchio file resta come .bak), e ricarica il
+monitor: il front-end riparte sui nuovi indirizzi (le connessioni aperte attraverso di lui si chiudono, le sessioni restano).
+.TP
 .B setup users list\fR | \fBadd\fR [\fB\-admin\fR] [\fB\-create\fR] [\fB\-shell\fR \fIpercorso\fR] \fIutente\fR... | \fBremove\fR [\fB\-admin\fR] \fIutente\fR...
 elenca i membri di access_group e admin_group; aggiunge un utente ai gruppi (\-admin: anche admin_group; \-create: crea
 l'account locale se manca); lo toglie (\-admin: solo da admin_group; l'account resta). I gruppi locali si cambiano con

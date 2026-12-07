@@ -25,7 +25,8 @@ import (
 // feInit is everything the front-end gets, over its private channel (fd 3).
 // It never reads the configuration file or any secret file itself.
 type feInit struct {
-	Listen         string   `json:"listen"`
+	Listen         string   `json:"listen"`   // frontend_listen as written (for the audit)
+	Addrs          []string `json:"addrs"`    // what to bind (resolveListen)
 	HostKey        string   `json:"host_key"` // PEM
 	CAKeys         []string `json:"ca_keys,omitempty"`
 	KeysEnabled    bool     `json:"keys_enabled"`
@@ -70,6 +71,13 @@ func buildFeInit(g config) (*feInit, *identity, error) {
 		Listen: g.FrontendListen, KeysEnabled: g.FrontendKeysDir != "none", FIDO2: g.FrontendFIDO2,
 		TOTP: g.FrontendTOTP, CertMaxSeconds: int64(g.FrontendCertMax / time.Second),
 		MaxConns: g.FrontendMaxConns, RatePerMin: g.FrontendRate, Seccomp: g.FrontendSeccomp, MonitorSocket: g.MonitorSocket, DefaultSession: "main",
+	}
+	es, err := parseListen(g.FrontendListen)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in.Addrs, _, err = resolveListen(es); err != nil {
+		return nil, nil, err
 	}
 	hk, err := readRootFile(g.FrontendHostKey, 16<<10, true)
 	if err != nil {
@@ -173,6 +181,10 @@ func (m *monitor) frontendLoop() {
 			return
 		}
 		m.audit.log("frontend_exit", fields{"reason": reason})
+		if reason == "configuration changed" {
+			backoff = time.Second // not a failure: start again at once, on the new settings
+			continue
+		}
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
 		}
@@ -239,7 +251,7 @@ func (m *monitor) runFrontend(in *feInit, id *identity, initJSON []byte) string 
 	m.feMon, m.feUID, m.feStarted = monEnd, uid, time.Now()
 	m.feMu.Unlock()
 	m.audit.log("frontend_start", fields{"pid": cmd.Process.Pid, "uid": uid, "user": id.u.Username,
-		"listen": in.Listen, "fido2_required": in.FIDO2, "totp": in.TOTP, "ca_keys": len(in.CAKeys),
+		"listen": in.Listen, "addrs": strings.Join(in.Addrs, " "), "fido2_required": in.FIDO2, "totp": in.TOTP, "ca_keys": len(in.CAKeys),
 		"plain_keys": in.KeysEnabled, "cert_max_s": in.CertMaxSeconds})
 
 	done := make(chan error, 1)
@@ -251,6 +263,11 @@ func (m *monitor) runFrontend(in *feInit, id *identity, initJSON []byte) string 
 // (by returning) when the configuration changes. Also used for a front-end
 // carried over a monitor re-exec.
 func (m *monitor) superviseFrontend(proc *os.Process, done chan error, initJSON []byte) string {
+	// With an interface in frontend_listen its addresses are read again every
+	// minute: a new or changed address restarts the front-end on it.
+	recheck := time.NewTicker(time.Minute)
+	defer recheck.Stop()
+	lastErr := ""
 	for {
 		select {
 		case err := <-done:
@@ -259,8 +276,14 @@ func (m *monitor) superviseFrontend(proc *os.Process, done chan error, initJSON 
 				return "process ended: " + err.Error()
 			}
 			return "process ended"
+		case <-recheck.C:
+			if _, g := m.snapshot(); !g.Frontend || !listenHasIface(g.FrontendListen) {
+				continue
+			}
 		case <-m.feWake:
-			// Reload or shutdown: restart only if the settings really changed.
+		}
+		{
+			// Reload, shutdown or the interfaces: restart only if the settings really changed.
 			_, g := m.snapshot()
 			if m.isStopping() || !g.Frontend {
 				_ = proc.Signal(syscall.SIGTERM)
@@ -270,9 +293,15 @@ func (m *monitor) superviseFrontend(proc *os.Process, done chan error, initJSON 
 			}
 			nin, _, err := buildFeInit(g)
 			if err != nil {
-				m.audit.log("frontend_config_error", fields{"error": clip(err.Error(), 300)})
+				// the running front-end stays on what it has (an interface
+				// without an address now: its old addresses are gone anyway)
+				if err.Error() != lastErr {
+					lastErr = err.Error()
+					m.audit.log("frontend_config_error", fields{"error": clip(err.Error(), 300)})
+				}
 				continue
 			}
+			lastErr = ""
 			nb, _ := json.Marshal(nin)
 			if !bytes.Equal(nb, initJSON) {
 				_ = proc.Signal(syscall.SIGTERM)

@@ -487,6 +487,8 @@ esiste anche come comando diretto, utile negli script:
 ```
 sudo ptscry setup                                  # procedura guidata: utenti, chiavi, front-end
 sudo ptscry setup frontend                         # attiva il front-end SSH (account, chiave host, frontend = yes, reload)
+sudo ptscry setup frontend show                    # dove ascolta: frontend_listen, indirizzi in ascolto, schede di rete
+sudo ptscry setup frontend listen "127.0.0.1:2222, %eth0:2222"   # cambia porta e indirizzi (verifica, .bak, reload)
 sudo ptscry setup users list                       # membri di access_group e admin_group, con UID e numero di chiavi
 sudo ptscry setup users add -create mario          # crea l'account locale se manca e lo mette in access_group
 sudo ptscry setup users add -admin anna            # anche in admin_group
@@ -501,6 +503,22 @@ sudo ptscry setup keys remove mario 2              # per numero o impronta SHA25
 l'account `ptscry-fe` e la chiave host, mette `frontend = yes` in `[global]` (la configurazione nuova viene verificata prima
 di sostituire la vecchia, che resta come `.bak`), ricarica il monitor e dice quale porta aprire nel firewall. Il messaggio
 "connection refused" / "actively refused" nel client significa proprio che il front-end non e' attivo (o la porta e' un'altra).
+
+**Porta e indirizzi di ascolto.** `frontend_listen` e' un elenco, separato da virgole, di voci:
+
+| Voce | Significato |
+|---|---|
+| `:2222` | tutti gli indirizzi del server, IPv4 e IPv6 (predefinito) |
+| `127.0.0.1:2222`, `[2001:db8::1]:2222` | un indirizzo |
+| `%eth0:2222` | tutti gli indirizzi della scheda `eth0`; riletti ogni minuto, cosi' un indirizzo nuovo o cambiato (DHCP, SLAAC) si segue senza reload; una scheda spenta o senza indirizzo viene saltata (e `ptscry check` lo segnala) |
+
+`sudo ptscry setup frontend listen "..."` lo cambia (la configurazione nuova viene verificata, la vecchia resta come
+`.bak`) e ricarica il monitor; `show` dice dove ascolta ora e quali schede e indirizzi ha il server. Dalla GUI: Gestione
+ptscry → Sistema → **Porta e indirizzi** (anche per un server remoto). Al cambio il front-end riparte: le connessioni
+aperte attraverso di lui si chiudono, le sessioni restano. Le porte sotto 1024 non sono possibili (il front-end gira
+senza privilegi); `:porta` non si combina con altre voci sulla stessa porta. Gli amministratori di `admin_group` possono
+leggerlo sempre (`ptscry admin setup frontend show`) e cambiarlo solo con `frontend` in `admin_setup`: decide
+l'esposizione in rete del server.
 
 **Senza sudo, per gli amministratori: `ptscry admin setup`** (e ptscry-gui, Gestione ptscry → Utenti e Chiavi, anche per
 un server remoto). I membri di
@@ -525,7 +543,8 @@ Non ci sono altri controlli sui gruppi: come in Unix, chi e' in `sudo`, `wheel`,
 l'amministratore del sistema. Ne segue che una chiave permette a chi ha la privata di entrare **come quell'utente** dal
 front-end, chiunque sia: un membro di `admin_group` che aggiunge una chiave a un utente con sudo puo' diventare root
 attraverso di lui. Dai `admin_group` solo a chi puo' avere questa fiducia, oppure limita con **`admin_setup`** in
-`[global]`: `users keys` (predefinito), `users` (le chiavi restano di root e di `admin_root_groups`), `keys`, `no`.
+`[global]`: un elenco di `users`, `keys`, `frontend` (dove ascolta il front-end), oppure `no`; predefinito `users keys`
+(con `users` soltanto, le chiavi restano di root e di `admin_root_groups`).
 
 I gruppi locali si cambiano con `gpasswd`; se `access_group` viene da FreeIPA/SSSD il comando non lo tocca e dice il comando
 `ipa group-add-member` da usare. Le chiavi vanno in `frontend_authorized_keys_dir` (file root 0644, scrittura atomica):

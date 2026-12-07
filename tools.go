@@ -121,7 +121,7 @@ func cmdAdmin(args []string) error {
 			hl.Text = string(raw)
 		}
 	default:
-		return errors.New("usage: ptscry admin list | kill <user> <session> | stop <user> | reexec | setup users|keys ...")
+		return errors.New("usage: ptscry admin list | kill <user> <session> | stop <user> | reexec | setup users|keys|frontend ...")
 	}
 	fc, r, err := connect(hl, false)
 	if err != nil {

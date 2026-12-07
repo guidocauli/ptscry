@@ -124,7 +124,8 @@ rosso job finito con errore). Fermando il puntatore su un pulsante o su un indic
   sopra + Aggiungi utente.
 - **Chiavi**: scegli l'utente, poi + Da file .pub, + Incolla o + Dal suo ~/.ssh/authorized_keys; Rimuovi
   sulla riga.
-- **Sistema**: verifiche, host, monitor e servizio.
+- **Sistema**: verifiche, host, monitor e servizio; **Front-end SSH → Porta e indirizzi**: la porta e gli indirizzi o
+  le schede di rete su cui il server accetta le connessioni (tutti, oppure solo quelli spuntati).
 
 Vale anche per un **server remoto**, con le tue credenziali: sessioni sempre; utenti, chiavi, sessioni di tutti e
 monitor se lì sei amministratore di ptscry e il profilo entra con un ssh normale (il front-end di ptscry e il login

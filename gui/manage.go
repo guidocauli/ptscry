@@ -172,7 +172,7 @@ type mgAction struct {
 	danger  bool
 	output  bool
 	args    []string
-	special string // "host-start", "service:<verb>"
+	special string // "host-start", "service:<verb>", "frontend-listen" (a window of its own)
 	reload  bool
 }
 
@@ -182,6 +182,7 @@ var mgActions = []mgAction{
 	{page: "sys", section: "Controlli", label: "Verifica l'audit", about: "la catena firmata dei registri", cap: capAdmin, output: true, args: []string{"audit-verify"}},
 	{page: "sys", section: "Host", label: "Avvia l'host", about: "per le sessioni senza server; resta acceso chiudendo la finestra", cap: capStandby, special: "host-start"},
 	{page: "sys", section: "Host", label: "Ferma l'host", about: "tutte le tue sessioni su questo server terminano", cap: capAll, danger: true, args: []string{"stop"}, reload: true},
+	{page: "sys", section: "Front-end SSH", label: "Porta e indirizzi", about: "dove il server accetta le connessioni di rete (frontend_listen)", cap: capAdmin, special: "frontend-listen"},
 	{page: "sys", section: "Monitor", label: "Sostituisci il monitor", about: "riesegue il binario aggiornato senza chiudere le sessioni", cap: capAdmin, danger: true, args: []string{"admin", "reexec"}},
 	{page: "sys", section: "Servizio ptscry-monitor", label: "Stato", about: "systemctl status", cap: capService, output: true, special: "service:status"},
 	{page: "sys", section: "Servizio ptscry-monitor", label: "Avvia", about: "avvia il monitor", cap: capService, special: "service:start"},
@@ -1532,6 +1533,10 @@ func (d *manageDialog) systemPage(gtx layout.Context, g *gui, mode string) []lay
 	for i := range mgActions {
 		a := mgActions[i]
 		if !d.sysBtn[i].Clicked(gtx) || !a.avail(mode) {
+			continue
+		}
+		if a.special == "frontend-listen" {
+			d.openListenDialog()
 			continue
 		}
 		r := mgRun{label: a.label, args: a.args, special: a.special, output: a.output, reload: a.reload}

@@ -519,7 +519,9 @@ func checkFrontend(d *doctor, g config) {
 			d.info("frontend_ca_keys " + g.FrontendCAKeys + " does not exist: no certificates are accepted, only the keys in frontend_authorized_keys_dir (frontend_ca_keys = none says it explicitly)")
 		}
 	}
-	if in, _, err := buildFeInit(g); err != nil {
+	if in, _, err := buildFeInit(g); errors.Is(err, errNoListenAddr) {
+		d.warnf("A.8.20", "front-end: "+err.Error())
+	} else if err != nil {
 		d.badErr("A.8.20", "front-end: ", err)
 	} else {
 		d.ok("A.8.20", fmt.Sprintf("front-end settings valid (%d CA key(s), plain keys %v)", len(in.CAKeys), in.KeysEnabled))
@@ -561,19 +563,29 @@ func checkFrontend(d *doctor, g config) {
 	if g.FrontendCertMax > 24*time.Hour {
 		d.warnf("A.5.17", "frontend_cert_max_age is over 24h: certificates are not short-lived")
 	}
-	if host, port, err := net.SplitHostPort(g.FrontendListen); err == nil {
-		if host == "" || host == "0.0.0.0" || host == "::" {
-			d.warnf("A.8.20", "front-end listens on all interfaces ("+g.FrontendListen+"): restrict it with the firewall or frontend_listen")
+	es, err := parseListen(g.FrontendListen)
+	if err != nil {
+		return // already reported by buildFeInit
+	}
+	for _, e := range es {
+		if e.wildcard() {
+			d.warnf("A.8.20", "front-end listens on all interfaces ("+e.String()+"): restrict it with the firewall or frontend_listen (an address or %INTERFACE:PORT)")
 		}
-		if p, _ := strconv.Atoi(port); p < 1024 {
-			d.bad("A.8.20", "port "+port+" is privileged: the front-end is unprivileged and cannot bind it (use 2222 or a redirect)")
+		if p, _ := strconv.Atoi(e.port); p < 1024 {
+			d.bad("A.8.20", "port "+e.port+" is privileged: the front-end is unprivileged and cannot bind it (use 2222 or a redirect)")
 		}
 	}
-	if c, err := net.DialTimeout("tcp", localDialAddr(g.FrontendListen), time.Second); err == nil {
-		c.Close()
-		d.ok("A.8.20", "front-end is listening on "+g.FrontendListen)
-	} else {
-		d.warnf("A.8.20", "front-end is not listening on "+g.FrontendListen+" (monitor stopped or not reloaded?)")
+	addrs, notes, _ := resolveListen(es)
+	for _, n := range notes {
+		d.warnf("A.8.20", "frontend_listen: "+n+" (the front-end does not listen there until it has an address)")
+	}
+	for _, a := range addrs {
+		if c, err := net.DialTimeout("tcp", localDialAddr(a), time.Second); err == nil {
+			c.Close()
+			d.ok("A.8.20", "front-end is listening on "+a)
+		} else {
+			d.warnf("A.8.20", "front-end is not listening on "+a+" (monitor stopped or not reloaded?)")
+		}
 	}
 }
 
