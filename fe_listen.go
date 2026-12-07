@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,7 +132,7 @@ func formatListen(es []listenEntry) string {
 func listenPorts(es []listenEntry) []string {
 	var ps []string
 	for _, e := range es {
-		if !contains(ps, e.port) {
+		if !slices.Contains(ps, e.port) {
 			ps = append(ps, e.port)
 		}
 	}
