@@ -62,6 +62,7 @@ jobs:
             dist-server/*.deb
             dist-server/*.rpm
             dist-server/*.tar.gz
+            dist-server/*.pkg.tar.zst
           if-no-files-found: error
 
   gui-linux:
@@ -101,6 +102,7 @@ jobs:
             dist-gui/*.deb
             dist-gui/*.rpm
             dist-gui/*.tar.gz
+            dist-gui/*.pkg.tar.zst
           if-no-files-found: error
 
   gui-windows:
