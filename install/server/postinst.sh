@@ -18,6 +18,20 @@ if [ -n "$cur" ] && [ "$cur" -lt 1 ] && [ ! -e /etc/sysctl.d/60-ptscry.conf ]; t
   sysctl -q -p /etc/sysctl.d/60-ptscry.conf || true
 fi
 command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
+# pacman: this package (or ptscry-gui, which contains these lines too) takes the
+# place of the other as a conflict, whose pre_remove stopped the monitor and
+# left its state in /run/ptscry-pkg: start it again. A state older than ten
+# minutes is from a real removal ("pacman -R"), not from this transaction.
+if command -v pacman >/dev/null 2>&1 && [ -d /var/lib/pacman/local ] && [ -d /run/ptscry-pkg ]; then
+  if command -v systemctl >/dev/null 2>&1 && [ -n "$(find /run/ptscry-pkg -mindepth 1 -mmin -10 2>/dev/null)" ]; then
+    [ -e /run/ptscry-pkg/was-enabled ] && { systemctl enable ptscry-monitor >/dev/null 2>&1 || true; }
+    if [ -e /run/ptscry-pkg/was-active ] && ! systemctl is-active --quiet ptscry-monitor 2>/dev/null; then
+      systemctl start ptscry-monitor >/dev/null 2>&1 || true
+      echo "ptscry: the replaced package stopped the monitor; it has been started again (the sessions it had are closed)"
+    fi
+  fi
+  rm -rf /run/ptscry-pkg 2>/dev/null || true
+fi
 upgrade=0
 case "${1:-}" in
   configure) [ -n "${2:-}" ] && upgrade=1 ;;
