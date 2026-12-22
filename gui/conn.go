@@ -21,7 +21,7 @@ import (
 	"ptscry/internal/rclient"
 )
 
-const guiVersion = "0.9.7-gui"
+const guiVersion = "0.9.8-gui"
 
 // hub holds the SSH connection of one profile.
 type hub struct {
