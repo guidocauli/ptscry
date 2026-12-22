@@ -1,5 +1,5 @@
 # ptscry-gui - Guido Cauli <guido.cauli@gmail.com>
-# .deb and .rpm packages, made by build-gui.sh with nfpm (https://nfpm.goreleaser.com):
+# .deb, .rpm and Arch packages, made by build-gui.sh with nfpm (https://nfpm.goreleaser.com):
 #   PKG_VERSION=0.7.5 PKG_ARCH=amd64 PKG_SRC=dist-gui/linux-amd64 nfpm package -f install/linux/nfpm.yaml -p deb
 # The package contains the ptscry server too (the files of install/server/nfpm.yaml,
 # staged by install/server/stage.sh in ${PKG_STAGE}): it takes the place of the
@@ -41,6 +41,19 @@ overrides:
       - libx11-xcb1
       - libxcursor1
       - libxfixes3
+  archlinux:
+    # the server of "ptscry" is here too: pacman removes it as a conflict
+    conflicts: [ptscry]
+    recommends: ["openssh: SSH access", "logrotate: audit log rotation"]
+    depends:
+      - glibc
+      - libglvnd
+      - wayland
+      - libxkbcommon
+      - libxkbcommon-x11
+      - libx11
+      - libxcursor
+      - libxfixes
   rpm:
     replaces: [ptscry] # = Obsoletes: dnf replaces the "ptscry" package by itself
     recommends: [openssh, logrotate]
@@ -77,9 +90,19 @@ contents:
   - src: /usr/bin/ptscry-tui
     dst: /usr/lib/ptscry-gui/ptscry-tui
     type: symlink
+  # Arch: /usr/sbin is a link to /usr/bin, a package cannot own a file there
   - src: install/server/ptscry-setup-frontend
     dst: /usr/sbin/ptscry-setup-frontend
     file_info: {mode: 0755}
+    packager: deb
+  - src: install/server/ptscry-setup-frontend
+    dst: /usr/sbin/ptscry-setup-frontend
+    file_info: {mode: 0755}
+    packager: rpm
+  - src: install/server/ptscry-setup-frontend
+    dst: /usr/bin/ptscry-setup-frontend
+    file_info: {mode: 0755}
+    packager: archlinux
   - src: ${PKG_STAGE}/ptscry-monitor.service
     dst: /usr/lib/systemd/system/ptscry-monitor.service
     file_info: {mode: 0644}
@@ -160,3 +183,7 @@ rpm:
   scripts:
     # after the replaced "ptscry" package is gone (its %preun, up to 0.7.1, stops the monitor)
     posttrans: install/linux/posttrans.sh
+archlinux:
+  scripts:
+    # pacman: post_upgrade <new> <old> (post_install has only <new>)
+    postupgrade: ${PKG_STAGE}/postinst.sh

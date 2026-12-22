@@ -5,6 +5,7 @@
 # through NSS/SSSD and PAM works) and packs it in dist-server/:
 #   ptscry_VERSION-1_ARCH.deb       Debian 12+, Ubuntu 22.04+            (amd64, arm64)
 #   ptscry-VERSION-1.ARCH.rpm       RHEL/Alma/Rocky 9+, Fedora, openSUSE  (x86_64, aarch64)
+#   ptscry-VERSION-1-ARCH.pkg.tar.zst  Arch (x86_64, aarch64)
 #   ptscry-server-linux-ARCH.tar.gz binary, contrib and docs, for "make install"-style setups
 # The binary needs glibc 2.34 or later. Packages need nfpm
 # (go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest). arm64 from an
@@ -62,8 +63,9 @@ build_arch() { # build_arch <goarch>
   # files adapted to /usr/bin (the sources say /usr/local, as "make install")
   install/server/stage.sh "$STAGE"
 
-  for f in deb rpm; do
-    pam=contrib/pam.d/ptscry.debian; [ $f = rpm ] && pam=contrib/pam.d/ptscry.rhel
+  # Arch: the PAM file of RHEL (system-auth); postinst fixes it for the system
+  for f in deb rpm archlinux; do
+    pam=contrib/pam.d/ptscry.debian; [ $f != deb ] && pam=contrib/pam.d/ptscry.rhel
     sed -e "s|\${PKG_STAGE}|$STAGE|g; s|\${PKG_PAM}|$pam|g; s|\${PKG_VERSION}|$VER|g; s|\${PKG_ARCH}|$ARCH|g" \
       install/server/nfpm.yaml > "$STAGE/nfpm.yaml"
     say "package: .$f ($ARCH)"

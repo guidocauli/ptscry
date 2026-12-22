@@ -1,5 +1,5 @@
 # ptscry - Guido Cauli <guido.cauli@gmail.com>
-# Server packages (.deb, .rpm), made by build-server.sh with nfpm. ${PKG_*} are
+# Server packages (.deb, .rpm, Arch .pkg.tar.zst), made by build-server.sh with nfpm. ${PKG_*} are
 # filled in by the script; ${PKG_STAGE} holds the files adapted to /usr/bin.
 name: ptscry
 arch: ${PKG_ARCH}
@@ -28,6 +28,10 @@ overrides:
     depends: [glibc >= 2.34]
     conflicts: [ptscry-gui]
     recommends: [openssh, logrotate]
+  archlinux:
+    depends: [glibc]
+    conflicts: [ptscry-gui]
+    recommends: ["openssh: SSH access", "logrotate: audit log rotation"]
 contents:
   - src: ${PKG_STAGE}/ptscry
     dst: /usr/bin/ptscry
@@ -35,9 +39,19 @@ contents:
   - src: ${PKG_STAGE}/ptscry-tui
     dst: /usr/bin/ptscry-tui
     file_info: {mode: 0755}
+  # Arch: /usr/sbin is a link to /usr/bin, a package cannot own a file there
   - src: install/server/ptscry-setup-frontend
     dst: /usr/sbin/ptscry-setup-frontend
     file_info: {mode: 0755}
+    packager: deb
+  - src: install/server/ptscry-setup-frontend
+    dst: /usr/sbin/ptscry-setup-frontend
+    file_info: {mode: 0755}
+    packager: rpm
+  - src: install/server/ptscry-setup-frontend
+    dst: /usr/bin/ptscry-setup-frontend
+    file_info: {mode: 0755}
+    packager: archlinux
   - src: ${PKG_STAGE}/ptscry-monitor.service
     dst: /usr/lib/systemd/system/ptscry-monitor.service
     file_info: {mode: 0644}
@@ -74,3 +88,7 @@ scripts:
   postinstall: install/server/postinst.sh
   preremove: install/server/prerm.sh
   postremove: install/server/postrm.sh
+archlinux:
+  scripts:
+    # pacman: post_upgrade <new> <old> (post_install has only <new>)
+    postupgrade: install/server/postinst.sh

@@ -166,8 +166,8 @@ incidenti.
 ## 3. Installazione
 
 Pacchetti del server (`./build-server.sh`, in `dist-server/`): `sudo apt install ./ptscry_*.deb` oppure
-`sudo dnf install ./ptscry-*.rpm`; poi `/etc/ptscry/ptscry.conf`, `usermod -aG ptscry UTENTE`,
-`systemctl enable --now ptscry-monitor`, `ptscry check` (manuale 2.1). Il pacchetto della GUI (`ptscry-gui`, deb/rpm)
+`sudo dnf install ./ptscry-*.rpm` oppure (Arch) `sudo pacman -U ./ptscry-*.pkg.tar.zst`; poi `/etc/ptscry/ptscry.conf`, `usermod -aG ptscry UTENTE`,
+`systemctl enable --now ptscry-monitor`, `ptscry check` (manuale 2.1). Il pacchetto della GUI (`ptscry-gui`, deb/rpm/Arch)
 contiene anche il server e prende il posto del pacchetto `ptscry`. Dai sorgenti:
 
     make build        # cgo: necessario per utenti FreeIPA/SSSD (NSS)

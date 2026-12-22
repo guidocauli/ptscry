@@ -2,6 +2,7 @@
 # ptscry - Guido Cauli <guido.cauli@gmail.com>: after installing or upgrading the server package.
 # Never enables, starts or restarts the monitor: a restart would end every session.
 # deb: postinst configure <old-version>   rpm: %post $1 (1 = install, 2 = upgrade)
+# pacman: post_install <new-version>, post_upgrade <new-version> <old-version>
 set -e
 for g in ptscry ptscry-admins; do
   getent group "$g" >/dev/null 2>&1 || groupadd -r "$g" || true
@@ -21,6 +22,7 @@ upgrade=0
 case "${1:-}" in
   configure) [ -n "${2:-}" ] && upgrade=1 ;;
   2) upgrade=1 ;;
+  *[0-9].*) [ -n "${2:-}" ] && upgrade=1 ;;
 esac
 if [ "$upgrade" = 1 ]; then
   if systemctl is-active --quiet ptscry-monitor 2>/dev/null; then

@@ -11,7 +11,7 @@
 #   ptscry-VERSION-server-linux.tar.gz ptscry-VERSION/amd64/ ... ptscry-VERSION/arm64/ ...
 #
 # Each architecture directory holds that architecture's packages (installer,
-# deb, rpm, dmg, portable archive) and their SHA256SUMS; the base directory a
+# deb, rpm, Arch, dmg, portable archive) and their SHA256SUMS; the base directory a
 # LEGGIMI.txt. A file of unknown system or architecture stops the script.
 #
 #   install/bundle.sh VERSION INPUT_DIR OUTPUT_DIR
@@ -37,7 +37,7 @@ system_of() { # gui-linux, gui-windows, gui-macos, server-linux
     ptscry-gui*windows* | ptscry-gui-setup-windows*) echo gui-windows ;;
     ptscry-gui*macos*) echo gui-macos ;;
     ptscry-gui*) echo gui-linux ;;
-    ptscry-server-linux* | ptscry_*.deb | ptscry-[0-9]*.rpm) echo server-linux ;;
+    ptscry-server-linux* | ptscry_*.deb | ptscry-[0-9]*.rpm | ptscry-[0-9]*.pkg.tar.zst) echo server-linux ;;
     *) echo "" ;;
   esac
 }
@@ -58,10 +58,10 @@ done
 readme() { # readme <system>
   printf 'ptscry %s - Guido Cauli <guido.cauli@gmail.com>\r\n\r\n' "$VER"
   case "$1" in
-    gui-linux) printf 'ptscry-gui per Linux (con il server ptscry e ptscry-tui).\r\n.deb: sudo apt install ./ptscry-gui_*.deb   .rpm: sudo dnf install ./ptscry-gui-*.rpm\r\nportabile: tar xzf ptscry-gui-linux-*.tar.gz, poi ./install.sh\r\n' ;;
+    gui-linux) printf 'ptscry-gui per Linux (con il server ptscry e ptscry-tui).\r\n.deb: sudo apt install ./ptscry-gui_*.deb   .rpm: sudo dnf install ./ptscry-gui-*.rpm   Arch: sudo pacman -U ./ptscry-gui-*.pkg.tar.zst\r\nportabile: tar xzf ptscry-gui-linux-*.tar.gz, poi ./install.sh\r\n' ;;
     gui-windows) printf 'ptscry-gui per Windows.\r\nInstaller: ptscry-gui-setup-windows-*.exe   portabile: ptscry-gui-windows-*.zip (install.bat)\r\n' ;;
     gui-macos) printf 'ptscry-gui per macOS (arm64 = Apple Silicon, amd64 = Intel).\r\n.dmg: trascinare ptscry-gui.app in Applicazioni   portabile: ptscry-gui-macos-*.tar.gz, poi ./install.sh\r\n' ;;
-    server-linux) printf 'Server ptscry per Linux.\r\n.deb: sudo apt install ./ptscry_*.deb   .rpm: sudo dnf install ./ptscry-*.rpm\r\naltri: ptscry-server-linux-*.tar.gz\r\n' ;;
+    server-linux) printf 'Server ptscry per Linux.\r\n.deb: sudo apt install ./ptscry_*.deb   .rpm: sudo dnf install ./ptscry-*.rpm   Arch: sudo pacman -U ./ptscry-*.pkg.tar.zst\r\naltri: ptscry-server-linux-*.tar.gz\r\n' ;;
   esac
   printf '\r\nUna directory per architettura: amd64 (x86_64), arm64 (aarch64); SHA256SUMS in ognuna.\r\n'
   printf 'Software fornito "cosi'"'"' com'"'"'e'"'"'", senza alcuna garanzia: vedi LICENSE e NOTICE.md.\r\n'

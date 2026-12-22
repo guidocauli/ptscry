@@ -14,7 +14,7 @@
 #             -t  run the tests first (go vet + go test -race of gui/)
 #             -c  check the build dependencies and stop
 #             -I  no installers (by default, when the tools are there: a Windows
-#                 setup .exe with makensis, .deb and .rpm with nfpm, a .dmg on a Mac)
+#                 setup .exe with makensis, .deb, .rpm and Arch with nfpm, a .dmg on a Mac)
 #             -h  this help
 #
 # Linux build dependencies (the first run says which one is missing):
@@ -27,7 +27,7 @@
 #   Arch:          gcc pkgconf wayland libxkbcommon libxkbcommon-x11 libx11
 #                  libxcursor libxfixes mesa vulkan-headers
 # Installers: Windows ptscry-gui-setup-<arch>.exe (NSIS: apt install nsis), Linux
-# .deb and .rpm (nfpm: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest),
+# .deb, .rpm and Arch .pkg.tar.zst (nfpm: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest),
 # macOS .dmg with ptscry-gui.app (hdiutil, only on a Mac).
 # Every package contains its installer (install.sh, or install.bat / install.ps1 on
 # Windows) and the icons; the Windows exe has the icon embedded (gui/winres, rebuilt
@@ -175,11 +175,11 @@ script_join() {
   chmod 0755 "$3"
 }
 
-inst_linux() { # inst_linux <arch>: .deb and .rpm, with the server
+inst_linux() { # inst_linux <arch>: .deb, .rpm and Arch, with the server
   [ "$PACK" = 1 ] && [ "$INST" = 1 ] || return 0
   local arch=$1 nf stage yaml f pam
   nf=$(nfpm_bin)
-  if [ -z "$nf" ]; then say "no nfpm: skipping .deb/.rpm (go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest)"; return 0; fi
+  if [ -z "$nf" ]; then say "no nfpm: skipping .deb/.rpm/Arch (go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest)"; return 0; fi
   [ "$(tail -n1 install/server/postinst.sh)" = "exit 0" ] && [ "$(tail -n1 install/server/prerm.sh)" = "exit 0" ] && [ "$(tail -n1 install/server/postrm.sh)" = "exit 0" ] \
     || fail "the server's package scripts must end with \"exit 0\""
   stage=$(mktemp -d)
@@ -189,8 +189,9 @@ inst_linux() { # inst_linux <arch>: .deb and .rpm, with the server
   sed -i '$d' "$stage/postinst.sh"; sed -e '1d' install/linux/posttrans.sh >> "$stage/postinst.sh"
   script_join install/server/prerm.sh "" "$stage/prerm.sh"
   script_join install/server/postrm.sh install/linux/postrm.sh "$stage/postrm.sh"
-  for f in deb rpm; do
-    pam=contrib/pam.d/ptscry.debian; [ $f = rpm ] && pam=contrib/pam.d/ptscry.rhel
+  # Arch: the PAM file of RHEL (system-auth); postinst fixes it for the system
+  for f in deb rpm archlinux; do
+    pam=contrib/pam.d/ptscry.debian; [ $f != deb ] && pam=contrib/pam.d/ptscry.rhel
     yaml="$stage/nfpm-$f.yaml"
     sed -e "s|\${PKG_SRC}|$OUT/linux-$arch|g; s|\${PKG_STAGE}|$stage|g; s|\${PKG_PAM}|$pam|g; s|\${PKG_VERSION}|$(pkgver)|g; s|\${PKG_ARCH}|$arch|g" \
       install/linux/nfpm.yaml > "$yaml"
