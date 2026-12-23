@@ -16,6 +16,7 @@ rete. Alla riapertura il tab si riattacca e ritrovi tutto com'era (programmi com
 Il modo piu' semplice e' l'**installer** del proprio sistema. Nelle release c'e' un archivio per sistema
 (`ptscry-VERSIONE-gui-linux.tar.gz`, `-gui-windows.zip`, `-gui-macos.zip`) con una directory per architettura: `amd64`
 (Intel/AMD a 64 bit) e `arm64` (ARM a 64 bit, Apple Silicon); i file qui sotto sono li' dentro.
+Dalla 0.7.11 le release sono solo per Linux: per Windows e macOS vale la GUI 0.9.8 della release 0.7.10.
 
 | Sistema | File | Come |
 |---|---|---|

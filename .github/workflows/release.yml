@@ -4,9 +4,11 @@
 # Release: on a tag v* (git tag v0.7.1 && git push origin v0.7.1), or by hand
 # from the Actions tab with a tag name. Builds every package and attaches it
 # to a DRAFT release: nothing is published until you press "Publish".
-#   server:  deb / rpm / tar, amd64 and arm64, built natively in AlmaLinux 9
+#   server:  deb / rpm / Arch / tar, amd64 and arm64, built natively in AlmaLinux 9
 #            (glibc 2.34: the binaries run on RHEL/Alma 9, Debian 12+, Ubuntu 22.04+)
-#   GUI:     Linux deb / rpm / tar, Windows setup + zip, macOS dmg + tar (amd64, arm64)
+#   GUI:     Linux deb / rpm / Arch / tar (amd64, arm64)
+#            Windows setup + zip and macOS dmg + tar only by hand, with the
+#            "all systems" option
 #   sources: tar.gz of the tag
 # The packages are grouped by system (install/bundle.sh): one archive per system,
 # ptscry-VERSION/<arch>/ inside, e.g. ptscry-0.7.3-gui-linux.tar.gz.
@@ -22,6 +24,10 @@ on:
       tag:
         description: "tag of the release (created on the chosen branch if missing)"
         required: true
+      all:
+        description: "all systems: Windows and macOS GUI too"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -107,6 +113,7 @@ jobs:
 
   gui-windows:
     name: GUI Windows
+    if: ${{ inputs.all }}
     runs-on: ubuntu-latest
     steps:
       - name: build tools
@@ -128,6 +135,7 @@ jobs:
 
   macos:
     name: GUI macOS (${{ matrix.arch }})
+    if: ${{ inputs.all }}
     strategy:
       fail-fast: false
       matrix:
@@ -156,8 +164,8 @@ jobs:
   release:
     name: draft release
     needs: [server, gui-linux, gui-windows, macos]
-    # a macOS runner that is missing or fails does not stop the rest
-    if: ${{ !cancelled() && needs.server.result == 'success' && needs.gui-linux.result == 'success' && needs.gui-windows.result == 'success' }}
+    # Windows and macOS may be skipped, missing or failed: Linux is required
+    if: ${{ !cancelled() && needs.server.result == 'success' && needs.gui-linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -177,6 +185,13 @@ jobs:
           # one archive per system, an architecture per directory
           bash install/bundle.sh "${TAG#v}" flat out
           git archive --format=tar.gz --prefix=ptscry-${TAG#v}/ -o "out/ptscry-${TAG#v}-src.tar.gz" HEAD
+          # the Arch packages once went missing from a published release
+          for s in server gui; do
+            for a in amd64 arm64; do
+              tar -tzf "out/ptscry-${TAG#v}-$s-linux.tar.gz" | grep -q "/$a/.*\.pkg\.tar\.zst$" ||
+                { echo "::error::no Arch package: $s $a"; exit 1; }
+            done
+          done
           (cd out && sha256sum * > SHA256SUMS)
           if [ -f "docs/release-notes/$TAG.md" ]; then
             cp "docs/release-notes/$TAG.md" notes.md
